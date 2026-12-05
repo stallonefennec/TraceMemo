@@ -1,8 +1,8 @@
 {
   "name": "lucky-zhifou",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "packageManager": "pnpm@7.33.7",
-  "description": "Lucky(知否) — 极简、纯离线、零 API 费用的 Windows 微信聊天与媒体证据整理工具。",
+  "description": "Lucky(知否)— 极简、纯离线、零 API 费用的 Windows 微信聊天与媒体证据整理工具。",
   "keywords": [
     "lucky",
     "zhifou",
@@ -34,8 +34,7 @@
     "test": "npm run typecheck && npm run test:unit",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "node scripts/prepare-electron-runtime.cjs && node scripts/ensure-electron-binary.cjs",
-    "build:win": "npm run typecheck && npm run prepare:win-runtime && electron-vite build && electron-builder --config electron-builder.win.yml --win --x64",
-    "build:win:local": "pwsh -File scripts/ci/verify-and-release.ps1 -LocalOnly"
+    "build:win": "npm run typecheck && npm run prepare:win-runtime && electron-vite build && electron-builder --config electron-builder.win.yml --win --x64"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

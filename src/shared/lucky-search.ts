@@ -1,6 +1,5 @@
 import {
   DEFAULT_EVIDENCE_CATEGORIES,
-  DEFAULT_EXCLUDE_KEYWORDS,
   ELEVATOR_SYNONYMS,
   type HitReason,
   type LuckyCandidateDetail,
@@ -17,6 +16,12 @@ import {
 const BOILERPLATE_PATTERNS = [
   /【天气预报】/,
   /【文明倡导】/,
+  /文明养犬/,
+  /文明停车/,
+  /温馨提示/,
+  /节日快乐/,
+  /社区活动/,
+  /便民服务/,
   /楼道、电梯前不要堆放垃圾/,
   /严禁电动车停放在楼栋大厅、乘电梯/
 ]
@@ -27,32 +32,32 @@ const ELEVATOR_FAULT_PATTERN =
   /(?:电梯|客梯|货梯|轿厢).{0,24}(?:故障|坏了|停运|困人|关人|卡顿|异响|滑梯|下坠|抖动|黑屏|灯坏|不开门|关不上|维修|报修|积水|漏水|发臭|停梯)|(?:困在电梯|电梯里.{0,12}(?:坏|停|困|臭|水|灯))/
 const ELEVATOR_GENERAL_PATTERN = /(?:电梯|轿厢|梯控|客梯|货梯)/
 const ROOFTOP_PATTERN = /(?:天台|楼顶|顶楼|屋面|隔热层|防水层|楼面漏水)/
-const OTHER_EVENT_PATTERN = /(?:漏水|维修|报修|故障|停运|停水|停电|过道灯|消防通道|门禁|渗水)/
+// Removed broad "物业|管家" so property promotional posters don't flood candidate results
+const OTHER_PROPERTY_PATTERN = /(?:过道灯|消防通道|门禁|车库|漏水|报修|维修|停水|停电|大风|消杀)/
 
 export function isBoilerplateNotice(text: string): boolean {
   const normalized = String(text || '')
   return BOILERPLATE_PATTERNS.some((pattern) => pattern.test(normalized))
 }
 
-export function matchesExcludeKeywords(text: string, excludeKeywords: string[]): boolean {
-  if (!text || excludeKeywords.length === 0) return false
-  const lowered = text.toLowerCase()
-  return excludeKeywords.some((kw) => kw && lowered.includes(kw.toLowerCase()))
-}
-
 export function classifyMessageEvidence(
   message: Pick<LuckyMessage, 'content' | 'quoteText' | 'media'>,
-  overrideOcrText?: string,
-  excludeKeywords: string[] = [...DEFAULT_EXCLUDE_KEYWORDS]
+  overrideOcrText?: string
 ): string[] {
   const body = `${message.content || ''} ${message.quoteText || ''}`.trim()
   const ocr = (overrideOcrText ?? message.media?.ocrText ?? '').trim()
   const fileName = (message.media?.fileName || '').trim()
 
-  const bodyIsBoilerplate = isBoilerplateNotice(body) || matchesExcludeKeywords(body, excludeKeywords)
-  const effectiveText = bodyIsBoilerplate
-    ? `${ocr} ${fileName}`.trim()
-    : `${body} ${ocr} ${fileName}`.trim()
+  const bodyIsBoilerplate = isBoilerplateNotice(body)
+  const ocrIsBoilerplate = isBoilerplateNotice(ocr)
+  const effectiveText = [
+    bodyIsBoilerplate ? '' : body,
+    ocrIsBoilerplate ? '' : ocr,
+    fileName
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim()
   if (!effectiveText) return []
 
   const categories = new Set<string>()
@@ -71,7 +76,7 @@ export function classifyMessageEvidence(
   if (ROOFTOP_PATTERN.test(effectiveText)) {
     categories.add('天台/楼顶候选记录')
   }
-  if (categories.size === 0 && !bodyIsBoilerplate && OTHER_EVENT_PATTERN.test(effectiveText)) {
+  if (categories.size === 0 && !bodyIsBoilerplate && OTHER_PROPERTY_PATTERN.test(effectiveText)) {
     categories.add('其他候选记录')
   }
 
@@ -131,18 +136,17 @@ export function getMediaStatus(
   return state.mediaStatus[mediaId] || 'visible'
 }
 
-export function isEffectiveSuspectedPoster(
-  message: LuckyMessage,
-  state: LuckyWorkspaceState
-): boolean {
-  if (!message.media?.suspectedPoster) return false
-  return !(state.unfilteredPosterMediaIds || []).includes(message.media.mediaId)
-}
-
 function matchTermsInText(text: string, terms: string[]): string[] {
   if (!text || terms.length === 0) return []
   const lowered = text.toLowerCase()
   return terms.filter((term) => lowered.includes(term))
+}
+
+function hitsExcludeTerms(message: LuckyMessage, excludeTerms: string[]): boolean {
+  if (excludeTerms.length === 0) return false
+  const combined = `${message.content || ''} ${message.quoteText || ''} ${message.media?.ocrText || ''}`.toLowerCase()
+  if (!combined.trim()) return false
+  return excludeTerms.some((term) => combined.includes(term))
 }
 
 function dateFromTimestamp(createTime: number, datetime: string): string {
@@ -160,9 +164,7 @@ function dateFromTimestamp(createTime: number, datetime: string): string {
 
 function matchesMediaKind(message: LuckyMessage, mediaKind: LuckySearchFilter['mediaKind']): boolean {
   if (!mediaKind || mediaKind === 'all') return true
-  if (mediaKind === 'text') {
-    return !message.media && (message.type === 'text' || message.type === 'quote' || Boolean(message.content))
-  }
+  if (mediaKind === 'text') return !message.media && (message.type === 'text' || message.type === 'quote' || Boolean(message.content))
   return message.media?.kind === mediaKind || message.type === mediaKind
 }
 
@@ -176,17 +178,14 @@ export function searchLuckyDataset(
     Boolean(filter.enableSynonyms),
     filter.customKeywords || []
   )
-  const excludeKeywords =
-    filter.excludeKeywords !== undefined
-      ? filter.excludeKeywords.map((k) => k.trim()).filter(Boolean)
-      : [...DEFAULT_EXCLUDE_KEYWORDS]
-  const blockedSenders = new Set(state.blockedSenders || [])
-
+  const excludeTerms = (filter.excludeKeywords || []).flatMap((item) => parseKeywordInput(item))
   const hasTerms = effectiveTerms.length > 0
   const includeContext = filter.includeContext !== false
-  const allowCrossSenderContext = Boolean(filter.allowCrossSenderContext)
-  const contextWindowMessages = Math.max(0, Math.min(20, filter.contextWindowMessages ?? 6))
-  const contextWindowSeconds = Math.max(30, (filter.contextWindowMinutes ?? 2) * 60)
+  const sameSenderContextOnly = Boolean(filter.sameSenderContextOnly)
+  const hidePosterImages = filter.hidePosterImages !== false
+  const contextWindowMessages = Math.max(0, Math.min(20, filter.contextWindowMessages ?? 4))
+  const defaultMinutes = sameSenderContextOnly ? 2 : 15
+  const contextWindowSeconds = Math.max(60, (filter.contextWindowMinutes ?? defaultMinutes) * 60)
 
   const categoryCounts: Record<string, number> = {}
   for (const cat of [...DEFAULT_EVIDENCE_CATEGORIES, ...state.customCategories]) {
@@ -204,6 +203,7 @@ export function searchLuckyDataset(
     number,
     { reasons: Set<HitReason>; matchedTerms: Set<string> }
   >()
+  const filteredPosterIds = new Set<string>()
 
   for (let i = 0; i < dataset.messages.length; i += 1) {
     const message = dataset.messages[i]
@@ -231,12 +231,19 @@ export function searchLuckyDataset(
     const mediaStatus = message.media ? getMediaStatus(message.media.mediaId, state) : undefined
     if (mediaStatus === 'hidden' && !filter.includeHidden) continue
     if (mediaStatus === 'trashed' && !filter.includeTrashed) continue
-    if (message.media && blockedSenders.has(message.sender) && !filter.includeHidden) continue
-    if (isEffectiveSuspectedPoster(message, state) && !filter.includeSuspectedPosters) continue
+
+    if (hitsExcludeTerms(message, excludeTerms)) {
+      if (message.media) filteredPosterIds.add(message.media.mediaId)
+      continue
+    }
 
     if (!matchesMediaKind(message, filter.mediaKind)) continue
 
     if (!hasTerms) {
+      if (hidePosterImages && message.media?.isLikelyPoster) {
+        filteredPosterIds.add(message.media.mediaId)
+        continue
+      }
       directHitsByIndex.set(i, {
         reasons: new Set<HitReason>(message.media ? ['同一消息附件'] : ['正文命中']),
         matchedTerms: new Set<string>()
@@ -244,11 +251,13 @@ export function searchLuckyDataset(
       continue
     }
 
-    const rawBody = `${message.content || ''} ${message.quoteText || ''}`.trim()
-    const bodyExcluded = isBoilerplateNotice(rawBody) || matchesExcludeKeywords(rawBody, excludeKeywords)
-    const bodyText = bodyExcluded ? '' : rawBody
+    const bodyText = isBoilerplateNotice(message.content)
+      ? ''
+      : `${message.content || ''} ${message.quoteText || ''}`.trim()
     const bodyMatches = matchTermsInText(bodyText, effectiveTerms)
-    const ocrMatches = matchTermsInText(message.media?.ocrText || '', effectiveTerms)
+    const ocrMatches = isBoilerplateNotice(message.media?.ocrText || '')
+      ? []
+      : matchTermsInText(message.media?.ocrText || '', effectiveTerms)
     const fileMatches = matchTermsInText(
       `${message.media?.fileName || ''} ${message.media?.relativePath || ''}`,
       effectiveTerms
@@ -289,9 +298,8 @@ export function searchLuckyDataset(
         if (directHitsByIndex.has(j) || contextByIndex.has(j)) continue
         const candidate = dataset.messages[j]
         if (candidate.conversationId !== anchor.conversationId) continue
-        if (!allowCrossSenderContext && candidate.sender !== anchor.sender) {
-          continue
-        }
+        // Layer 1: Same-sender strong association prevents property promo posters from being pulled into owner complaints
+        if (sameSenderContextOnly && candidate.sender !== anchor.sender) continue
         if (
           anchor.createTime > 0 &&
           candidate.createTime > 0 &&
@@ -304,13 +312,16 @@ export function searchLuckyDataset(
           : undefined
         if (mediaStatus === 'hidden' && !filter.includeHidden) continue
         if (mediaStatus === 'trashed' && !filter.includeTrashed) continue
-        if (candidate.media && blockedSenders.has(candidate.sender) && !filter.includeHidden) continue
-        if (isEffectiveSuspectedPoster(candidate, state) && !filter.includeSuspectedPosters) continue
-
-        if (
-          (isBoilerplateNotice(candidate.content) || matchesExcludeKeywords(candidate.content, excludeKeywords)) &&
-          !candidate.media
-        ) {
+        if (hitsExcludeTerms(candidate, excludeTerms)) {
+          if (candidate.media) filteredPosterIds.add(candidate.media.mediaId)
+          continue
+        }
+        if (hidePosterImages && candidate.media?.isLikelyPoster) {
+          filteredPosterIds.add(candidate.media.mediaId)
+          continue
+        }
+        if (isBoilerplateNotice(candidate.content) || isBoilerplateNotice(candidate.media?.ocrText || '')) {
+          if (candidate.media) filteredPosterIds.add(candidate.media.mediaId)
           continue
         }
 
@@ -371,6 +382,7 @@ export function searchLuckyDataset(
     directHitCount,
     contextHitCount,
     imageHitCount,
+    filteredPosterCount: filteredPosterIds.size,
     hits,
     categoryCounts
   }

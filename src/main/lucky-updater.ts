@@ -1,261 +1,316 @@
-import { app } from 'electron'
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { createWriteStream, existsSync } from 'node:fs'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import {
-  GITHUB_REPO_NAME,
-  GITHUB_REPO_OWNER,
-  type LuckyUpdateCheckResult,
-  type LuckyUpdateProgress
-} from '../shared/lucky-evidence'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { LuckyUpdateInfo, LuckyUpdateProgress } from '../shared/lucky-evidence'
 
-interface GithubReleaseAsset {
+const GITHUB_RELEASES_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases?per_page=10'
+const UPDATER_USER_AGENT = 'Lucky-Zhifou-Updater/2.8'
+
+export interface GitHubReleaseAsset {
   name: string
-  browser_download_url: string
   size: number
+  browser_download_url: string
 }
 
-interface GithubReleasePayload {
-  tag_name?: string
+export interface GitHubReleaseRecord {
+  tag_name: string
   name?: string
   body?: string
+  draft?: boolean
+  prerelease?: boolean
   html_url?: string
-  assets?: GithubReleaseAsset[]
+  assets?: GitHubReleaseAsset[]
 }
 
-export function parseSemver(raw: string): [number, number, number] | null {
-  const match = String(raw || '').match(/v?(\d+)\.(\d+)\.(\d+)/i)
+export function parseSemver(input: string): [number, number, number] | null {
+  const match = String(input || '').match(/(?:^|[^0-9])v?(\d+)\.(\d+)\.(\d+)(?:[^0-9]|$)/i)
   if (!match) return null
   return [Number(match[1]), Number(match[2]), Number(match[3])]
 }
 
-export function isNewerVersion(remote: string, current: string): boolean {
-  const r = parseSemver(remote)
-  const c = parseSemver(current)
-  if (!r || !c) return false
-  if (r[0] !== c[0]) return r[0] > c[0]
-  if (r[1] !== c[1]) return r[1] > c[1]
-  return r[2] > c[2]
-}
-
-export function parseSha256Sums(content: string): Record<string, string> {
-  const map: Record<string, string> = {}
-  for (const line of String(content || '').split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const match = trimmed.match(/^([a-fA-F0-9]{64})\s+\*?(.+)$/)
-    if (match) {
-      map[match[2].trim()] = match[1].toLowerCase()
-    }
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a)
+  const pb = parseSemver(b)
+  if (!pa || !pb) return 0
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] > pb[i]) return 1
+    if (pa[i] < pb[i]) return -1
   }
-  return map
+  return 0
 }
 
-export function detectInstallMode(): 'setup' | 'portable' {
-  return process.env['PORTABLE_EXECUTABLE_FILE'] ? 'portable' : 'setup'
-}
-
-export function selectReleaseAsset(
-  assets: GithubReleaseAsset[],
-  installMode: 'setup' | 'portable'
-): { exeAsset?: GithubReleaseAsset; sha256Asset?: GithubReleaseAsset } {
-  const sha256Asset = assets.find((a) => a.name.toLowerCase() === 'sha256sums.txt')
-  const suffix = installMode === 'portable' ? 'portable.exe' : 'setup.exe'
+export function selectUpdateAsset(
+  release: GitHubReleaseRecord,
+  isPortable: boolean
+): { exeAsset: GitHubReleaseAsset | null; sha256Asset: GitHubReleaseAsset | null } {
+  const assets = Array.isArray(release.assets) ? release.assets : []
+  const targetSuffix = isPortable ? '-win-x64-portable.exe' : '-win-x64-setup.exe'
   const exeAsset =
-    assets.find((a) => a.name.toLowerCase().endsWith(suffix) && a.name.toLowerCase().startsWith('lucky')) ||
-    assets.find((a) => a.name.toLowerCase().endsWith(suffix))
+    assets.find((a) => a.name.toLowerCase().endsWith(targetSuffix)) ||
+    assets.find((a) =>
+      isPortable
+        ? a.name.toLowerCase().includes('portable') && a.name.toLowerCase().endsWith('.exe')
+        : a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')
+    ) ||
+    null
+  const sha256Asset =
+    assets.find((a) => a.name.toLowerCase() === 'sha256sums.txt') || null
   return { exeAsset, sha256Asset }
 }
 
-export async function checkForGithubUpdate(currentVersion?: string): Promise<LuckyUpdateCheckResult> {
-  const current = currentVersion || app.getVersion()
-  const installMode = detectInstallMode()
-  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`
+export function parseExpectedSha256(sumsText: string, fileName: string): string | null {
+  const target = fileName.trim().toLowerCase()
+  for (const rawLine of String(sumsText || '').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const match = line.match(/^([a-f0-9]{64})\s+\*?(.+)$/i)
+    if (!match) continue
+    const hash = match[1].toLowerCase()
+    const name = match[2].trim().toLowerCase()
+    if (name === target || name.endsWith(`/${target}`) || name.endsWith(`\\${target}`)) {
+      return hash
+    }
+  }
+  return null
+}
 
+export function evaluateReleasesForUpdate(
+  releases: GitHubReleaseRecord[],
+  currentVersion: string,
+  isPortable: boolean
+): LuckyUpdateInfo {
+  const base: LuckyUpdateInfo = {
+    hasUpdate: false,
+    currentVersion,
+    latestVersion: currentVersion,
+    isPortable
+  }
+
+  const candidates = releases
+    .filter((r) => r && !r.draft && !r.prerelease)
+    .map((release) => {
+      const parsed = parseSemver(release.tag_name) || parseSemver(release.name || '')
+      if (!parsed) return null
+      const versionStr = `${parsed[0]}.${parsed[1]}.${parsed[2]}`
+      const { exeAsset, sha256Asset } = selectUpdateAsset(release, isPortable)
+      if (!exeAsset) return null
+      return { release, versionStr, exeAsset, sha256Asset }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => compareSemver(b.versionStr, a.versionStr))
+
+  if (candidates.length === 0) return base
+
+  const best = candidates[0]
+  if (compareSemver(best.versionStr, currentVersion) <= 0) {
+    return {
+      ...base,
+      latestVersion: best.versionStr,
+      releaseUrl: best.release.html_url
+    }
+  }
+
+  return {
+    hasUpdate: true,
+    currentVersion,
+    latestVersion: best.versionStr,
+    releaseName: best.release.name || best.release.tag_name,
+    releaseUrl: best.release.html_url,
+    downloadUrl: best.exeAsset.browser_download_url,
+    assetName: best.exeAsset.name,
+    assetSize: best.exeAsset.size,
+    sha256Url: best.sha256Asset?.browser_download_url,
+    isPortable
+  }
+}
+
+export async function checkForLuckyUpdate(
+  currentVersion: string,
+  isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE)
+): Promise<LuckyUpdateInfo> {
+  const fallback: LuckyUpdateInfo = {
+    hasUpdate: false,
+    currentVersion,
+    latestVersion: currentVersion,
+    isPortable
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 8000)
-    const resp = await fetch(apiUrl, {
+    const response = await fetch(GITHUB_RELEASES_API, {
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': `Lucky-Zhifou/${current}`
+        'User-Agent': UPDATER_USER_AGENT
       },
       signal: controller.signal
     })
-    clearTimeout(timer)
-
-    if (!resp.ok) {
-      return { status: 'up-to-date', currentVersion: current, installMode }
-    }
-
-    const release = (await resp.json()) as GithubReleasePayload
-    const tag = String(release.tag_name || release.name || '')
-    const parsedRemote = parseSemver(tag)
-    if (!parsedRemote) {
-      return { status: 'up-to-date', currentVersion: current, installMode }
-    }
-    const latestVersion = `${parsedRemote[0]}.${parsedRemote[1]}.${parsedRemote[2]}`
-
-    if (!isNewerVersion(latestVersion, current)) {
-      return {
-        status: 'up-to-date',
-        currentVersion: current,
-        latestVersion,
-        releaseUrl: release.html_url,
-        installMode
-      }
-    }
-
-    const assets = Array.isArray(release.assets) ? release.assets : []
-    const { exeAsset, sha256Asset } = selectReleaseAsset(assets, installMode)
-    if (!exeAsset) {
-      return {
-        status: 'up-to-date',
-        currentVersion: current,
-        latestVersion,
-        releaseUrl: release.html_url,
-        installMode
-      }
-    }
-
-    const summaryLines = String(release.body || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('```') && !/^[a-f0-9]{64}\s+/i.test(l))
-      .slice(0, 4)
-
-    return {
-      status: 'update-available',
-      currentVersion: current,
-      latestVersion,
-      releaseNotes: summaryLines.join('\n') || `Lucky(知否) v${latestVersion} 离线更新包`,
-      releaseUrl: release.html_url,
-      downloadUrl: exeAsset.browser_download_url,
-      sha256Url: sha256Asset?.browser_download_url,
-      assetName: exeAsset.name,
-      installMode
-    }
+    if (!response.ok) return fallback
+    const releases = (await response.json()) as GitHubReleaseRecord[]
+    if (!Array.isArray(releases)) return fallback
+    return evaluateReleasesForUpdate(releases, currentVersion, isPortable)
   } catch {
-    return { status: 'up-to-date', currentVersion: current, installMode }
+    return fallback
+  } finally {
+    clearTimeout(timer)
   }
 }
 
 async function computeFileSha256(filePath: string): Promise<string> {
-  const buf = await readFile(filePath)
-  return createHash('sha256').update(buf).digest('hex').toLowerCase()
+  const { createReadStream } = await import('node:fs')
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(filePath)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('error', reject)
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()))
+  })
 }
 
-export async function downloadAndInstallUpdate(
-  update: LuckyUpdateCheckResult,
-  onProgress?: (progress: LuckyUpdateProgress) => void
+export async function downloadAndInstallLuckyUpdate(
+  updateInfo: LuckyUpdateInfo,
+  onProgress: (progress: LuckyUpdateProgress) => void,
+  quitApp: () => void
 ): Promise<{ success: boolean; error?: string }> {
-  if (!update.downloadUrl || !update.assetName) {
-    return { success: false, error: '缺少新版安装包下载地址' }
-  }
-  if (process.platform !== 'win32') {
-    return { success: false, error: '自动覆盖安装仅支持 Windows 平台' }
+  if (!updateInfo.hasUpdate || !updateInfo.downloadUrl || !updateInfo.assetName) {
+    return { success: false, error: '当前没有可用的更新包' }
   }
 
-  const updateDir = join(tmpdir(), 'lucky-zhifou-updater')
-  await mkdir(updateDir, { recursive: true })
-  const targetExePath = join(updateDir, update.assetName)
+  if (process.platform !== 'win32') {
+    return { success: false, error: '自动覆盖安装仅支持 Windows 桌面端' }
+  }
+
+  const workDir = join(tmpdir(), 'lucky-zhifou-update')
+  await mkdir(workDir, { recursive: true })
+  const targetFile = join(workDir, updateInfo.assetName)
 
   try {
-    onProgress?.({ phase: 'downloading', percent: 2, message: `正在下载 ${update.assetName}…` })
-
-    const resp = await fetch(update.downloadUrl, {
-      headers: { 'User-Agent': `Lucky-Zhifou/${update.currentVersion}` }
+    onProgress({
+      stage: 'downloading',
+      percent: 0,
+      transferredBytes: 0,
+      totalBytes: updateInfo.assetSize || 0,
+      message: '正在连接下载服务器…'
     })
-    if (!resp.ok || !resp.body) {
-      throw new Error(`下载失败（HTTP ${resp.status}）`)
+
+    const res = await fetch(updateInfo.downloadUrl, {
+      headers: { 'User-Agent': UPDATER_USER_AGENT }
+    })
+    if (!res.ok || !res.body) {
+      throw new Error(`下载失败（HTTP ${res.status}）`)
     }
 
-    const totalBytes = Number(resp.headers.get('content-length') || 0)
-    let downloadedBytes = 0
-    const writer = createWriteStream(targetExePath)
-    const reader = resp.body.getReader()
+    const totalBytes = Number(res.headers.get('content-length')) || updateInfo.assetSize || 0
+    let transferredBytes = 0
+    let lastEmit = 0
 
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (value) {
-        writer.write(Buffer.from(value))
-        downloadedBytes += value.byteLength
-        const percent = totalBytes > 0 ? Math.min(95, Math.round((downloadedBytes / totalBytes) * 95)) : 50
-        onProgress?.({
-          phase: 'downloading',
+    const nodeStream = Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream)
+    nodeStream.on('data', (chunk: Buffer) => {
+      transferredBytes += chunk.length
+      const now = Date.now()
+      if (now - lastEmit > 150 || (totalBytes > 0 && transferredBytes >= totalBytes)) {
+        lastEmit = now
+        const percent = totalBytes > 0 ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100)) : 0
+        onProgress({
+          stage: 'downloading',
           percent,
-          message: `正在下载新版 (${percent}%)…`
+          transferredBytes,
+          totalBytes,
+          message: `正在下载更新包（${percent}%）…`
         })
       }
-    }
-    await new Promise<void>((resolve, reject) => {
-      writer.on('finish', resolve)
-      writer.on('error', reject)
-      writer.end()
     })
 
-    if (update.sha256Url) {
-      onProgress?.({ phase: 'verifying', percent: 97, message: '正在校验 SHA256 完整性…' })
-      const sumResp = await fetch(update.sha256Url, {
-        headers: { 'User-Agent': `Lucky-Zhifou/${update.currentVersion}` }
+    const writer = createWriteStream(targetFile)
+    await pipeline(nodeStream, writer)
+
+    if (updateInfo.sha256Url) {
+      onProgress({
+        stage: 'verifying',
+        percent: 99,
+        transferredBytes: totalBytes,
+        totalBytes,
+        message: '正在校验安装包 SHA256…'
       })
-      if (sumResp.ok) {
-        const sums = parseSha256Sums(await sumResp.text())
-        const expected = sums[update.assetName]
+      const sumRes = await fetch(updateInfo.sha256Url, {
+        headers: { 'User-Agent': UPDATER_USER_AGENT }
+      })
+      if (sumRes.ok) {
+        const sumText = await sumRes.text()
+        const expected = parseExpectedSha256(sumText, updateInfo.assetName)
         if (expected) {
-          const actual = await computeFileSha256(targetExePath)
+          const actual = await computeFileSha256(targetFile)
           if (actual !== expected) {
-            await rm(targetExePath, { force: true })
-            throw new Error(`SHA256 校验失败（期望 ${expected.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…）`)
+            await unlink(targetFile).catch(() => undefined)
+            throw new Error('安装包 SHA256 校验未通过，已取消安装以防文件损坏')
           }
         }
       }
     }
 
-    onProgress?.({ phase: 'installing', percent: 100, message: '校验通过，正在覆盖更新并重启…' })
+    onProgress({
+      stage: 'installing',
+      percent: 100,
+      transferredBytes: totalBytes,
+      totalBytes,
+      message: '校验通过，正在自动覆盖安装并重启…'
+    })
 
-    const scriptPath = join(updateDir, 'apply-update.ps1')
+    const helperCmd = join(workDir, 'apply-lucky-update.cmd')
+    const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
     const currentPid = process.pid
-    const portablePath = process.env['PORTABLE_EXECUTABLE_FILE'] || ''
-    const currentExePath = app.getPath('exe')
-    const installDir = dirname(currentExePath)
 
-    const psScript =
-      update.installMode === 'portable' && portablePath && existsSync(portablePath)
-        ? [
-            `$ErrorActionPreference = 'Stop'`,
-            `try { Wait-Process -Id ${currentPid} -Timeout 20 -ErrorAction SilentlyContinue } catch {}`,
-            `Start-Sleep -Milliseconds 800`,
-            `Copy-Item -LiteralPath '${targetExePath.replaceAll("'", "''")}' -Destination '${portablePath.replaceAll("'", "''")}' -Force`,
-            `Start-Process -FilePath '${portablePath.replaceAll("'", "''")}'`
-          ].join('\r\n')
-        : [
-            `$ErrorActionPreference = 'Stop'`,
-            `try { Wait-Process -Id ${currentPid} -Timeout 20 -ErrorAction SilentlyContinue } catch {}`,
-            `Start-Sleep -Milliseconds 800`,
-            `$proc = Start-Process -FilePath '${targetExePath.replaceAll("'", "''")}' -ArgumentList '/S', '/D=${installDir.replaceAll("'", "''")}' -Wait -PassThru`,
-            `if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath '${currentExePath.replaceAll("'", "''")}')) {`,
-            `  Start-Process -FilePath '${currentExePath.replaceAll("'", "''")}'`,
-            `}`
-          ].join('\r\n')
+    if (updateInfo.isPortable && portableTarget && existsSync(portableTarget)) {
+      const script = [
+        '@echo off',
+        'chcp 65001 >nul',
+        `:waitloop`,
+        `tasklist /FI "PID eq ${currentPid}" 2>nul | find "${currentPid}" >nul`,
+        `if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto waitloop)`,
+        `move /Y "${targetFile}" "${portableTarget}" >nul`,
+        `start "" "${portableTarget}"`,
+        `del "%~f0"`
+      ].join('\r\n')
+      await writeFile(helperCmd, script, 'utf8')
+    } else {
+      const relaunchExe = process.execPath
+      const script = [
+        '@echo off',
+        'chcp 65001 >nul',
+        `:waitloop`,
+        `tasklist /FI "PID eq ${currentPid}" 2>nul | find "${currentPid}" >nul`,
+        `if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto waitloop)`,
+        `"${targetFile}" /S`,
+        `if exist "${relaunchExe}" start "" "${relaunchExe}"`,
+        `del /Q "${targetFile}" >nul 2>&1`,
+        `del "%~f0"`
+      ].join('\r\n')
+      await writeFile(helperCmd, script, 'utf8')
+    }
 
-    await writeFile(scriptPath, psScript, 'utf8')
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-      { detached: true, stdio: 'ignore', windowsHide: true }
-    )
+    const child = spawn('cmd.exe', ['/c', helperCmd], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore'
+    })
     child.unref()
 
-    setTimeout(() => app.quit(), 300)
+    setTimeout(() => quitApp(), 300)
     return { success: true }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    onProgress?.({ phase: 'error', percent: 0, message })
+    onProgress({
+      stage: 'error',
+      percent: 0,
+      transferredBytes: 0,
+      totalBytes: 0,
+      message
+    })
     return { success: false, error: message }
   }
 }

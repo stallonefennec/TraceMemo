@@ -3,8 +3,6 @@ import type { Message } from './types'
 export const APP_BRAND_NAME = 'Lucky(知否)'
 export const APP_SHORT_NAME = 'Lucky-Zhifou'
 export const APP_TAGLINE = '极简纯离线 Windows 微信证据整理与静态网页导出工具'
-export const GITHUB_REPO_OWNER = 'stallonefennec'
-export const GITHUB_REPO_NAME = 'TraceMemo'
 
 export const DEFAULT_EVIDENCE_CATEGORIES = [
   '电梯维保通知',
@@ -12,16 +10,6 @@ export const DEFAULT_EVIDENCE_CATEGORIES = [
   '电梯候选记录',
   '天台/楼顶候选记录',
   '其他候选记录'
-] as const
-
-export const DEFAULT_TOPIC_KEYWORDS = [
-  '电梯',
-  '维保',
-  '漏水',
-  '天台',
-  '停运',
-  '故障',
-  '维修'
 ] as const
 
 export const DEFAULT_EXCLUDE_KEYWORDS = [
@@ -49,9 +37,8 @@ export const ELEVATOR_SYNONYMS = [
   '轿厢',
   '年检',
   '检修',
-  '维修',
-  '漏水',
-  '天台'
+  '电梯灯',
+  '电梯口'
 ] as const
 
 export type HitReason =
@@ -66,6 +53,27 @@ export type MediaReviewStatus = 'visible' | 'hidden' | 'trashed'
 export type RelevanceMark = 'unreviewed' | 'relevant' | 'irrelevant'
 export type OcrStatus = 'pending' | 'done' | 'empty' | 'error' | 'unsupported'
 
+export interface LuckyUpdateInfo {
+  hasUpdate: boolean
+  currentVersion: string
+  latestVersion: string
+  releaseName?: string
+  releaseUrl?: string
+  downloadUrl?: string
+  assetName?: string
+  assetSize?: number
+  sha256Url?: string
+  isPortable: boolean
+}
+
+export interface LuckyUpdateProgress {
+  stage: 'downloading' | 'verifying' | 'installing' | 'error'
+  percent: number
+  transferredBytes: number
+  totalBytes: number
+  message: string
+}
+
 export interface LuckyMediaItem {
   mediaId: string
   messageId: string
@@ -79,9 +87,9 @@ export interface LuckyMediaItem {
   sha256: string
   duplicateOfMediaId?: string
   dHash?: string
-  solidColorRatio?: number
-  suspectedPoster?: boolean
-  suspectedPosterReasons?: string[]
+  solidBgRatio?: number
+  isLikelyPoster?: boolean
+  posterReason?: string
   ocrText: string
   ocrStatus: OcrStatus
   ocrEngine?: string
@@ -126,7 +134,7 @@ export interface LuckyDatasetSummary {
   imageCount: number
   existingImageCount: number
   duplicateImageCount: number
-  suspectedPosterCount: number
+  likelyPosterImageCount?: number
   ocrCompletedCount: number
   dateRange: { start: string; end: string }
   conversations: LuckyConversation[]
@@ -144,8 +152,6 @@ export interface LuckyWorkspaceState {
   relevanceMarks: Record<string, RelevanceMark>
   customMessageCategories: Record<string, string[]>
   customCategories: string[]
-  blockedSenders: string[]
-  unfilteredPosterMediaIds: string[]
   updatedAt: string
 }
 
@@ -162,12 +168,12 @@ export interface LuckySearchFilter {
   startDate?: string
   endDate?: string
   includeContext?: boolean
-  allowCrossSenderContext?: boolean
+  sameSenderContextOnly?: boolean
+  hidePosterImages?: boolean
   contextWindowMessages?: number
   contextWindowMinutes?: number
   includeHidden?: boolean
   includeTrashed?: boolean
-  includeSuspectedPosters?: boolean
 }
 
 export interface LuckySearchHit {
@@ -189,6 +195,7 @@ export interface LuckySearchResult {
   directHitCount: number
   contextHitCount: number
   imageHitCount: number
+  filteredPosterCount?: number
   hits: LuckySearchHit[]
   categoryCounts: Record<string, number>
 }
@@ -240,35 +247,15 @@ export interface LuckyOcrCapability {
   message: string
 }
 
-export interface LuckyUpdateCheckResult {
-  status: 'up-to-date' | 'update-available' | 'error'
-  currentVersion: string
-  latestVersion?: string
-  releaseNotes?: string
-  releaseUrl?: string
-  downloadUrl?: string
-  sha256Url?: string
-  assetName?: string
-  installMode: 'setup' | 'portable'
-  error?: string
-}
-
-export interface LuckyUpdateProgress {
-  phase: 'downloading' | 'verifying' | 'installing' | 'error'
-  percent: number
-  message: string
-}
-
 export interface LuckyHtmlExportOptions {
   outputRoot?: string
   folderName?: string
   title?: string
   activeQuery?: string
   enableSynonyms?: boolean
-  excludeKeywords?: string[]
-  allowCrossSenderContext?: boolean
   excludeHidden?: boolean
   excludeTrashed?: boolean
+  foldPosterImages?: boolean
 }
 
 export interface LuckyHtmlExportResult {
@@ -278,7 +265,6 @@ export interface LuckyHtmlExportResult {
   messageCount?: number
   exportedMediaCount?: number
   candidateCount?: number
-  suspectedPosterCount?: number
   error?: string
 }
 
@@ -290,8 +276,6 @@ export function createEmptyWorkspaceState(datasetId: string): LuckyWorkspaceStat
     relevanceMarks: {},
     customMessageCategories: {},
     customCategories: [],
-    blockedSenders: [],
-    unfilteredPosterMediaIds: [],
     updatedAt: new Date().toISOString()
   }
 }
