@@ -1,0 +1,55 @@
+{
+  "conversation": {
+    "id": "mock_group_zhifou_001@chatroom",
+    "name": "产品研发交流群（模拟）",
+    "type": "group"
+  },
+  "messages": [
+    {
+      "id": "mock-msg-001",
+      "localId": "1001",
+      "isSender": 0,
+      "type": "文字",
+      "content": "大家好，今天同步一下离线 HTML 导出功能的验收清单。",
+      "createTime": 1764892800,
+      "datetime": "2025-12-05 08:00:00",
+      "sender": "wxid_mock_alice",
+      "name": "林知微"
+    },
+    {
+      "id": "mock-msg-002",
+      "localId": "1002",
+      "isSender": 1,
+      "type": "图片",
+      "content": "[图片]",
+      "createTime": 1764893100,
+      "datetime": "2025-12-05 08:05:00",
+      "sender": "wxid_mock_self",
+      "name": "我",
+      "exportMediaUrl": "./media/architecture-diagram.png"
+    },
+    {
+      "id": "mock-msg-003",
+      "localId": "1003",
+      "isSender": 0,
+      "type": "文件",
+      "content": "离线导出规范.pdf",
+      "createTime": 1764893400,
+      "datetime": "2025-12-05 08:10:00",
+      "sender": "wxid_mock_bob",
+      "name": "陈墨",
+      "exportMediaUrl": "./media/spec.pdf"
+    },
+    {
+      "id": "mock-msg-004",
+      "localId": "1004",
+      "isSender": 0,
+      "type": "系统消息",
+      "content": "林知微 修改群名为“产品研发交流群（模拟）”",
+      "createTime": 1764893700,
+      "datetime": "2025-12-05 08:15:00",
+      "sender": "system",
+      "name": "系统消息"
+    }
+  ]
+}
