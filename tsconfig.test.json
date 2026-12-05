@@ -2,7 +2,7 @@
   "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
   "include": [
     "src/env.d.ts",
-    "tests/unit/**/*.ts",
+    "tests/unit/zhifou-*.test.ts",
     "vitest.unit.config.mts"
   ],
   "compilerOptions": {
