@@ -42,14 +42,14 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
-  artifactName: TraceMemo-Zhifou-${version}-win-x64-setup.${ext}
+  artifactName: Lucky-Zhifou-Setup.${ext}
   shortcutName: Lucky（知否）
   uninstallDisplayName: Lucky（知否）
   createDesktopShortcut: always
   menuCategory: false
   unicode: true
 portable:
-  artifactName: TraceMemo-Zhifou-${version}-win-x64-portable.${ext}
+  artifactName: Lucky-Zhifou-Portable.${ext}
 npmRebuild: false
 electronLanguages:
   - zh-CN

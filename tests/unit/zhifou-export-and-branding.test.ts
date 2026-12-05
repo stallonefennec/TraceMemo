@@ -363,6 +363,9 @@ describe('Lucky（知否）品牌更名与无关 AI 功能裁剪校验', () => {
     expect(builderYml).toContain('appId: com.lucky.zhifou')
     expect(builderYml).toContain('executableName: Lucky-Zhifou')
     expect(builderYml).toContain('node_modules/@napi-rs/system-ocr/**')
+    expect(builderYml).toContain('artifactName: Lucky-Zhifou-Setup.${ext}')
+    expect(existsSync(join(PROJECT_ROOT, 'scripts', 'ci', 'verify-and-release.ps1'))).toBe(true)
+    expect(existsSync(join(PROJECT_ROOT, 'docs', 'ci', 'build-win-zhifou.thin.yml'))).toBe(true)
 
     const mainTs = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.ts'), 'utf8')
     expect(mainTs).toContain('APP_BRAND_NAME')

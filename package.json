@@ -34,7 +34,8 @@
     "test": "npm run typecheck && npm run test:unit",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "node scripts/prepare-electron-runtime.cjs && node scripts/ensure-electron-binary.cjs",
-    "build:win": "npm run typecheck && npm run prepare:win-runtime && electron-vite build && electron-builder --config electron-builder.win.yml --win --x64"
+    "build:win": "npm run typecheck && npm run prepare:win-runtime && electron-vite build && electron-builder --config electron-builder.win.yml --win --x64",
+    "build:win:local": "pwsh -File scripts/ci/verify-and-release.ps1 -LocalOnly"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",
