@@ -4,16 +4,7 @@ const path = require('node:path')
 
 const projectRoot = path.resolve(__dirname, '..')
 
-const requiredNativeFiles = [
-  'resources/key/win32/x64/wx_key.dll',
-  'resources/wcdb/win32/x64/WCDB.dll',
-  'resources/wcdb/win32/x64/wcdb_api.dll',
-  'resources/wcdb/win32/x64/SDL2.dll',
-  'resources/runtime/win32/vcruntime140.dll',
-  'resources/runtime/win32/msvcp140.dll'
-]
-
-function materializeZhifouIcons() {
+function materializeLuckyIcons() {
   const b64Path = path.join(projectRoot, 'build', 'zhifou-icon.b64')
   if (!fs.existsSync(b64Path)) return
   const png = Buffer.from(fs.readFileSync(b64Path, 'utf8').trim(), 'base64')
@@ -32,18 +23,24 @@ function materializeZhifouIcons() {
   fs.writeFileSync(path.join(projectRoot, 'build', 'icon.ico'), Buffer.concat([header, png]))
   fs.writeFileSync(path.join(projectRoot, 'build', 'icon.png'), png)
   fs.writeFileSync(path.join(projectRoot, 'resources', 'icon.png'), png)
-  console.log('[prepare-win-runtime] Materialized custom TraceMemo(知否) 256x256 icon.ico and icon.png.')
+  console.log('[prepare-win-runtime] Materialized Lucky（知否） 256x256 icon.ico and icon.png.')
 }
 
 function verifyWindowsRuntime() {
-  materializeZhifouIcons()
-  const missing = requiredNativeFiles.filter((rel) => !fs.existsSync(path.join(projectRoot, rel)))
-  if (missing.length > 0) {
-    throw new Error(`[prepare-win-runtime] Missing Windows native files: ${missing.join(', ')}`)
+  materializeLuckyIcons()
+  const ocrNativePath = path.join(
+    projectRoot,
+    'node_modules',
+    '@napi-rs',
+    'system-ocr-win32-x64-msvc',
+    'system-ocr.win32-x64-msvc.node'
+  )
+  if (!fs.existsSync(ocrNativePath)) {
+    throw new Error(`[prepare-win-runtime] Missing Windows System OCR native module: ${ocrNativePath}`)
   }
-  console.log('[prepare-win-runtime] All Windows x64 WeChat native DLLs are present.')
+  console.log('[prepare-win-runtime] Windows x64 System OCR native module verified.')
 }
 
 if (require.main === module) verifyWindowsRuntime()
 
-module.exports = { verifyWindowsRuntime, materializeZhifouIcons }
+module.exports = { verifyWindowsRuntime, materializeLuckyIcons }

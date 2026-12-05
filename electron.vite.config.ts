@@ -12,7 +12,7 @@ export default defineConfig({
         output: {
           entryFileNames: '[name].js'
         },
-        external: ['koffi']
+        external: ['koffi', '@napi-rs/system-ocr']
       }
     }
   },
