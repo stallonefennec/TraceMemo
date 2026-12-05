@@ -3,7 +3,6 @@ import {
   APP_BRAND_NAME,
   DEFAULT_EVIDENCE_CATEGORIES,
   DEFAULT_EXCLUDE_KEYWORDS,
-  DEFAULT_TOPIC_KEYWORDS,
   type LuckyCandidateDetail,
   type LuckyDatasetSummary,
   type LuckyMediaItem,
@@ -11,7 +10,7 @@ import {
   type LuckyOcrProgress,
   type LuckySearchHit,
   type LuckySearchResult,
-  type LuckyUpdateCheckResult,
+  type LuckyUpdateInfo,
   type LuckyUpdateProgress,
   type LuckyWorkspaceState,
   type MediaReviewStatus,
@@ -78,8 +77,12 @@ function LocalImageThumb({
     }
   }, [filePath])
 
-  if (failed) return <div className="img-fallback">图片不可用</div>
-  if (!src) return <div className="img-fallback">加载中…</div>
+  if (failed) {
+    return <div className="img-fallback">图片不可用</div>
+  }
+  if (!src) {
+    return <div className="img-fallback">加载中…</div>
+  }
   return <img src={src} alt={alt} className={className} onClick={() => onClick?.(src)} />
 }
 
@@ -103,12 +106,11 @@ function highlightText(text: string, terms: string[]): React.ReactNode {
 }
 
 export function App(): React.JSX.Element {
-  const [appVersion, setAppVersion] = useState('2.8.0')
-  const [ocrCap, setOcrCap] = useState<LuckyOcrCapability | null>(null)
-  const [updateInfo, setUpdateInfo] = useState<LuckyUpdateCheckResult | null>(null)
+  const [appVersion, setAppVersion] = useState('2.8.1')
+  const [updateInfo, setUpdateInfo] = useState<LuckyUpdateInfo | null>(null)
   const [updateProgress, setUpdateProgress] = useState<LuckyUpdateProgress | null>(null)
-  const [updating, setUpdating] = useState(false)
-
+  const [updatingApp, setUpdatingApp] = useState(false)
+  const [ocrCap, setOcrCap] = useState<LuckyOcrCapability | null>(null)
   const [dataset, setDataset] = useState<LuckyDatasetSummary | null>(null)
   const [workspaceState, setWorkspaceState] = useState<LuckyWorkspaceState | null>(null)
   const [importing, setImporting] = useState(false)
@@ -120,11 +122,12 @@ export function App(): React.JSX.Element {
   const [query, setQuery] = useState('电梯')
   const [enableSynonyms, setEnableSynonyms] = useState(true)
   const [customKeywordsText, setCustomKeywordsText] = useState('')
-  const [excludeKeywordsText, setExcludeKeywordsText] = useState(
+  const [excludeKeywordsText, setExcludeKeywordsText] = useState(() =>
     DEFAULT_EXCLUDE_KEYWORDS.join(', ')
   )
   const [includeContext, setIncludeContext] = useState(true)
-  const [allowCrossSenderContext, setAllowCrossSenderContext] = useState(false)
+  const [sameSenderContextOnly, setSameSenderContextOnly] = useState(true)
+  const [hidePosterImages, setHidePosterImages] = useState(true)
   const [conversationId, setConversationId] = useState('all')
   const [sender, setSender] = useState('all')
   const [category, setCategory] = useState('all')
@@ -162,38 +165,32 @@ export function App(): React.JSX.Element {
   const [lastExportPath, setLastExportPath] = useState('')
   const [newCategoryName, setNewCategoryName] = useState('')
 
-  const silentCheckUpdate = useCallback(() => {
-    window.api
-      .checkUpdate()
-      .then((res) => {
-        setUpdateInfo(res)
-      })
-      .catch(() => {
-        // 断网或受限时静默忽略
-      })
-  }, [])
-
   useEffect(() => {
     window.api.getAppInfo().then((info: { version?: string }) => {
       if (info?.version) setAppVersion(info.version)
     })
     window.api.getOcrCapability().then((cap: LuckyOcrCapability) => setOcrCap(cap))
-    silentCheckUpdate()
-
-    const unsubOcr = window.api.onOcrProgress((progress: LuckyOcrProgress) => {
+    // Silent background update check: only shows button in About when a newer version exists
+    window.api
+      .checkUpdate()
+      .then((info: LuckyUpdateInfo) => {
+        if (info) setUpdateInfo(info)
+      })
+      .catch(() => undefined)
+    const unsubscribe = window.api.onOcrProgress((progress: LuckyOcrProgress) => {
       setOcrProgress(progress)
     })
-    const unsubUpdate = window.api.onUpdateProgress((progress: LuckyUpdateProgress) => {
+    const unsubscribeUpdate = window.api.onUpdateProgress((progress: LuckyUpdateProgress) => {
       setUpdateProgress(progress)
-      if (progress.phase === 'error') {
-        setUpdating(false)
+      if (progress.stage === 'error') {
+        setUpdatingApp(false)
       }
     })
     return () => {
-      unsubOcr()
-      unsubUpdate()
+      unsubscribe()
+      unsubscribeUpdate()
     }
-  }, [silentCheckUpdate])
+  }, [])
 
   const customKeywords = useMemo(
     () =>
@@ -233,8 +230,8 @@ export function App(): React.JSX.Element {
       startDate: startDate || undefined,
       endDate: endDate || undefined,
       includeContext,
-      allowCrossSenderContext,
-      contextWindowMinutes: 2
+      sameSenderContextOnly,
+      hidePosterImages
     })
     if (res.success && res.result) {
       setSearchResult(res.result)
@@ -245,7 +242,6 @@ export function App(): React.JSX.Element {
     query,
     enableSynonyms,
     customKeywords,
-    excludeKeywords,
     conversationId,
     sender,
     category,
@@ -254,22 +250,22 @@ export function App(): React.JSX.Element {
     startDate,
     endDate,
     includeContext,
-    allowCrossSenderContext
+    excludeKeywords,
+    sameSenderContextOnly,
+    hidePosterImages
   ])
 
   const loadAllChat = useCallback(async () => {
     if (!dataset) return
     const res = await window.api.search({
       query: '',
-      excludeKeywords: [],
       conversationId,
       sender,
       startDate: startDate || undefined,
       endDate: endDate || undefined,
       includeContext: false,
       includeHidden: true,
-      includeTrashed: false,
-      includeSuspectedPosters: true
+      includeTrashed: false
     })
     if (res.success && res.result) {
       setAllChatResult(res.result)
@@ -323,7 +319,7 @@ export function App(): React.JSX.Element {
       if (!res.success || !res.summary) {
         setBanner({
           type: 'error',
-          text: res.error || '导入失败，请确认选择了导出目录或 JSON 文件。'
+          text: res.error || '导入失败，请确认选择了 TraceMemo 导出目录或 JSON 文件。'
         })
         return
       }
@@ -335,7 +331,7 @@ export function App(): React.JSX.Element {
       setSelectedMediaIds(new Set())
       setBanner({
         type: 'success',
-        text: `已只读导入「${res.summary.name}」：共 ${res.summary.messageCount} 条消息、${res.summary.imageCount} 张图片（疑似宣传海报 ${res.summary.suspectedPosterCount} 张已归入核对区）。源文件未做任何修改。`
+        text: `已只读导入「${res.summary.name}」：共 ${res.summary.messageCount} 条消息、${res.summary.imageCount} 张图片（重复 ${res.summary.duplicateImageCount} 张）。原始文件未做任何修改。`
       })
     } finally {
       setImporting(false)
@@ -376,24 +372,6 @@ export function App(): React.JSX.Element {
     }
   }
 
-  const handleToggleBlockSender = async (senderName: string): Promise<void> => {
-    const res = await window.api.toggleBlockedSender(senderName)
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      void loadMediaGallery()
-      void runSearch()
-    }
-  }
-
-  const handleRestorePoster = async (mediaIds: string[]): Promise<void> => {
-    const res = await window.api.restorePosterMedia(mediaIds)
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      void loadMediaGallery()
-      void runSearch()
-    }
-  }
-
   const handleRestoreAll = async (targetStatus: 'hidden' | 'trashed'): Promise<void> => {
     const res = await window.api.restoreAllMedia({ targetStatus })
     if (res.success && res.state) {
@@ -428,6 +406,63 @@ export function App(): React.JSX.Element {
     }
   }
 
+  useEffect(() => {
+    if (!showAbout) return
+    window.api
+      .checkUpdate()
+      .then((info: LuckyUpdateInfo) => {
+        if (info) setUpdateInfo(info)
+      })
+      .catch(() => undefined)
+  }, [showAbout])
+
+  const handleInstallUpdate = async (): Promise<void> => {
+    if (!updateInfo?.hasUpdate || updatingApp) return
+    setUpdatingApp(true)
+    setUpdateProgress({
+      stage: 'downloading',
+      percent: 0,
+      transferredBytes: 0,
+      totalBytes: updateInfo.assetSize || 0,
+      message: '正在准备下载更新…'
+    })
+    const res = await window.api.installUpdate(updateInfo)
+    if (!res.success) {
+      setUpdatingApp(false)
+      setUpdateProgress({
+        stage: 'error',
+        percent: 0,
+        transferredBytes: 0,
+        totalBytes: 0,
+        message: res.error || '自动更新失败，请稍后重试'
+      })
+    }
+  }
+
+  const handleHideAllSenderImages = async (senderName: string): Promise<void> => {
+    const ids = mediaEntries
+      .filter((e) => e.media.kind === 'image' && e.status === 'visible' && e.sender === senderName)
+      .map((e) => e.media.mediaId)
+    if (ids.length === 0) return
+    await handleMediaAction(ids, 'hidden')
+    setBanner({
+      type: 'success',
+      text: `已隐藏「${senderName}」发出的全部 ${ids.length} 张图片（原始文件不受影响，随时可在“已隐藏”中还原）。`
+    })
+  }
+
+  const handleHideAllLikelyPosters = async (): Promise<void> => {
+    const ids = mediaEntries
+      .filter((e) => e.media.kind === 'image' && e.status === 'visible' && e.media.isLikelyPoster)
+      .map((e) => e.media.mediaId)
+    if (ids.length === 0) return
+    await handleMediaAction(ids, 'hidden')
+    setBanner({
+      type: 'success',
+      text: `已一键隐藏 ${ids.length} 张疑似宣传海报/重复模板图（随时可在“已隐藏”中核对还原）。`
+    })
+  }
+
   const handleAddCategory = async (): Promise<void> => {
     const trimmed = newCategoryName.trim()
     if (!trimmed) return
@@ -446,8 +481,6 @@ export function App(): React.JSX.Element {
         title: exportTitle || dataset?.name || '证据档案',
         activeQuery: query,
         enableSynonyms,
-        excludeKeywords,
-        allowCrossSenderContext,
         excludeHidden: excludeHiddenOnExport,
         excludeTrashed: excludeTrashedOnExport
       })
@@ -455,7 +488,7 @@ export function App(): React.JSX.Element {
         setLastExportPath(res.indexPath)
         setBanner({
           type: 'success',
-          text: `静态 HTML 证据档案已导出：${res.messageCount} 条消息、${res.exportedMediaCount} 个媒体文件（疑似海报 ${res.suspectedPosterCount ?? 0} 张已归入核对区）。`
+          text: `静态 HTML 证据档案已导出：${res.messageCount} 条消息、${res.exportedMediaCount} 个媒体文件。可直接双击 index.html 离线打开。`
         })
       } else {
         setBanner({ type: 'error', text: res.error || '导出静态网页失败' })
@@ -465,32 +498,6 @@ export function App(): React.JSX.Element {
     }
   }
 
-  const handleInstallUpdate = async (): Promise<void> => {
-    if (!updateInfo || updateInfo.status !== 'update-available') return
-    setUpdating(true)
-    setUpdateProgress({ phase: 'downloading', percent: 1, message: '准备下载更新…' })
-    const res = await window.api.installUpdate(updateInfo)
-    if (!res.success) {
-      setUpdating(false)
-      setUpdateProgress({ phase: 'error', percent: 0, message: res.error || '更新失败' })
-    }
-  }
-
-  const blockedSenders = useMemo(
-    () => new Set(workspaceState?.blockedSenders || []),
-    [workspaceState]
-  )
-  const restoredPosters = useMemo(
-    () => new Set(workspaceState?.unfilteredPosterMediaIds || []),
-    [workspaceState]
-  )
-
-  const isEffectivePoster = useCallback(
-    (entry: MediaGalleryEntry) =>
-      Boolean(entry.media.suspectedPoster) && !restoredPosters.has(entry.media.mediaId),
-    [restoredPosters]
-  )
-
   const filteredGallery = useMemo(() => {
     const kw = imageKeyword.trim().toLowerCase()
     return mediaEntries.filter((entry) => {
@@ -498,9 +505,7 @@ export function App(): React.JSX.Element {
       if (imageFilterMode === 'hidden') return entry.status === 'hidden'
       if (imageFilterMode === 'trashed') return entry.status === 'trashed'
       if (entry.status !== 'visible') return false
-      if (imageFilterMode === 'poster') return isEffectivePoster(entry)
-      if (isEffectivePoster(entry)) return false
-      if (blockedSenders.has(entry.sender)) return false
+      if (imageFilterMode === 'poster') return Boolean(entry.media.isLikelyPoster)
       if (imageFilterMode === 'duplicate') return Boolean(entry.media.duplicateOfMediaId)
       if (imageFilterMode === 'keyword') {
         const term = (kw || query.trim()).toLowerCase()
@@ -516,7 +521,7 @@ export function App(): React.JSX.Element {
       }
       return true
     })
-  }, [mediaEntries, imageFilterMode, imageKeyword, query, blockedSenders, isEffectivePoster])
+  }, [mediaEntries, imageFilterMode, imageKeyword, query])
 
   const hiddenMediaCount = useMemo(
     () => mediaEntries.filter((e) => e.media.kind === 'image' && e.status === 'hidden').length,
@@ -532,15 +537,13 @@ export function App(): React.JSX.Element {
         .length,
     [mediaEntries]
   )
-  const suspectedPosterCount = useMemo(
+  const posterMediaCount = useMemo(
     () =>
       mediaEntries.filter(
-        (e) => e.media.kind === 'image' && e.status === 'visible' && isEffectivePoster(e)
+        (e) => e.media.kind === 'image' && e.status === 'visible' && Boolean(e.media.isLikelyPoster)
       ).length,
-    [mediaEntries, isEffectivePoster]
+    [mediaEntries]
   )
-
-  const hasUpdate = updateInfo?.status === 'update-available'
 
   return (
     <div className="lucky-app">
@@ -554,7 +557,7 @@ export function App(): React.JSX.Element {
             </div>
             <div className="brand-sub">
               {dataset
-                ? `${dataset.name} · ${dataset.messageCount} 条消息 · ${dataset.existingImageCount}/${dataset.imageCount} 张本地图片 · 疑似海报 ${suspectedPosterCount} 张`
+                ? `${dataset.name} · ${dataset.messageCount} 条消息 · ${dataset.existingImageCount}/${dataset.imageCount} 张本地图片 · OCR 已完成 ${dataset.ocrCompletedCount} 张`
                 : '极简 Windows 离线微信聊天与媒体证据整理工具'}
             </div>
           </div>
@@ -567,7 +570,7 @@ export function App(): React.JSX.Element {
             onClick={() => handleImport('dir')}
             disabled={importing}
           >
-            导入导出目录
+            导入聊天导出目录
           </button>
           <button
             type="button"
@@ -600,15 +603,8 @@ export function App(): React.JSX.Element {
               </button>
             </>
           )}
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => {
-              setShowAbout(true)
-              silentCheckUpdate()
-            }}
-          >
-            关于{hasUpdate ? ' · 有更新' : ''}
+          <button type="button" className="btn btn-ghost" onClick={() => setShowAbout(true)}>
+            关于
           </button>
         </div>
       </header>
@@ -627,29 +623,29 @@ export function App(): React.JSX.Element {
           <section className="welcome-card">
             <h1>{APP_BRAND_NAME}</h1>
             <p className="welcome-lead">
-              无需配置 AI 模型或 API Key、不上传任何聊天记录与图片。导入本地导出的聊天目录或 JSON 文件，按具体事件词与同发送人 2 分钟强关联快速定位实拍证据，自动将同模板宣传图/纯色海报隔离至核对区，一键导出独立静态网页档案。
+              无需联网、无需配置 AI 模型或 API Key、不上传任何隐私数据。直接导入 TraceMemo 导出的聊天目录或 JSON 文件，秒级定位「电梯」等关键聊天、图片与 OCR 文字，完成无损清洗并导出独立静态网页档案。
             </p>
 
             <div className="welcome-steps">
               <div className="step-item">
                 <span className="step-num">1</span>
                 <div>
-                  <strong>只读导入导出数据</strong>
+                  <strong>导入 TraceMemo 导出数据</strong>
                   <p>支持导出目录（data/export-data.js + media）与 JSON 文件，严格只读不修改源文件。</p>
                 </div>
               </div>
               <div className="step-item">
                 <span className="step-num">2</span>
                 <div>
-                  <strong>事件词 + 排除词 + 三层图片清洗</strong>
-                  <p>默认同发送人 ±2 分钟强关联，自动识别同模板宣传图与高纯色海报并隔离至核对区防误杀。</p>
+                  <strong>关键词 + 本地 OCR 关联检索</strong>
+                  <p>输入「电梯」，自动覆盖正文、图片 OCR 文字、文件名、同一消息附件与前后上下文，逐条标注命中原因。</p>
                 </div>
               </div>
               <div className="step-item">
                 <span className="step-num">3</span>
                 <div>
-                  <strong>导出独立离线静态 HTML 网页</strong>
-                  <p>双击即可打开，默认聚焦强关联实拍图，支持单图隐藏、屏蔽发送人与疑似海报核对。</p>
+                  <strong>无损图片清洗与静态 HTML 导出</strong>
+                  <p>支持隐藏、回收站、还原、重复图识别与证据分类，导出双击即开的独立离线网页档案。</p>
                 </div>
               </div>
             </div>
@@ -661,7 +657,7 @@ export function App(): React.JSX.Element {
                 onClick={() => handleImport('dir')}
                 disabled={importing}
               >
-                {importing ? '正在解析数据…' : '选择导出目录'}
+                {importing ? '正在解析数据…' : '选择 TraceMemo 导出目录'}
               </button>
               <button
                 type="button"
@@ -697,7 +693,7 @@ export function App(): React.JSX.Element {
               className={`tab-btn ${activeTab === 'images' ? 'active' : ''}`}
               onClick={() => setActiveTab('images')}
             >
-              图片筛选与清洗 ({dataset.imageCount} 张 · 疑似海报 {suspectedPosterCount} · 隐藏{' '}
+              图片筛选与清洗 ({dataset.imageCount} 张 · 重复 {duplicateMediaCount} · 隐藏{' '}
               {hiddenMediaCount} · 回收站 {trashedMediaCount})
             </button>
             <button
@@ -718,7 +714,7 @@ export function App(): React.JSX.Element {
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="输入事件关键词，例如：电梯（支持空格/逗号分隔）"
+                    placeholder="输入关键词，例如：电梯（空格或逗号分隔多个关键词）"
                   />
                   <label className="check-label">
                     <input
@@ -734,45 +730,53 @@ export function App(): React.JSX.Element {
                       checked={includeContext}
                       onChange={(e) => setIncludeContext(e.target.checked)}
                     />
-                    同发送人 ±2 分钟强关联
+                    包含前后上下文
                   </label>
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={allowCrossSenderContext}
-                      onChange={(e) => setAllowCrossSenderContext(e.target.checked)}
-                    />
-                    允许跨发送人时间窗关联
-                  </label>
-                </div>
-
-                <div className="search-bar-row">
-                  <span className="muted">常用事件词：</span>
-                  {DEFAULT_TOPIC_KEYWORDS.map((kw) => (
-                    <button
-                      key={kw}
-                      type="button"
-                      className={`cat-chip-sm ${query === kw ? 'active' : ''}`}
-                      onClick={() => setQuery(kw)}
-                    >
-                      {kw}
-                    </button>
-                  ))}
                   <input
                     className="custom-kw-input"
                     type="text"
                     value={customKeywordsText}
                     onChange={(e) => setCustomKeywordsText(e.target.value)}
-                    placeholder="自定义追加词（逗号分隔）"
+                    placeholder="自定义扩展词（逗号分隔）"
                   />
+                </div>
+                <div className="search-bar-row" style={{ marginTop: 8 }}>
                   <input
-                    className="exclude-kw-input"
+                    className="custom-kw-input"
+                    style={{ flex: 1 }}
                     type="text"
                     value={excludeKeywordsText}
                     onChange={(e) => setExcludeKeywordsText(e.target.value)}
-                    placeholder="排除词（逗号分隔）"
-                    title="命中这些排除词的公告/广告正文不会误判为证据"
+                    placeholder="排除词黑名单（逗号分隔，如：文明养犬, 文明停车, 温馨提示）"
                   />
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={sameSenderContextOnly}
+                      onChange={(e) => setSameSenderContextOnly(e.target.checked)}
+                    />
+                    仅同发送人 2 分钟强关联
+                  </label>
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={hidePosterImages}
+                      onChange={(e) => setHidePosterImages(e.target.checked)}
+                    />
+                    自动过滤疑似宣传海报
+                  </label>
+                  {(searchResult?.filteredPosterCount || 0) > 0 && (
+                    <button
+                      type="button"
+                      className="cat-chip"
+                      onClick={() => {
+                        setActiveTab('images')
+                        setImageFilterMode('poster')
+                      }}
+                    >
+                      已自动过滤 {searchResult?.filteredPosterCount} 张疑似海报（核对）
+                    </button>
+                  )}
                 </div>
 
                 <div className="filter-controls-row">
@@ -867,7 +871,7 @@ export function App(): React.JSX.Element {
                 <div className="hit-list">
                   {(!searchResult || searchResult.hits.length === 0) && (
                     <div className="empty-hint">
-                      没有匹配的候选记录。可调整关键词、排除词或勾选「允许跨发送人时间窗关联」。
+                      没有匹配的候选记录。可尝试缩短关键词、开启“电梯同义词扩展”或先执行“本地 OCR 识别图片”。
                     </div>
                   )}
                   {(searchResult?.hits || []).slice(0, 300).map((hit: LuckySearchHit) => (
@@ -931,8 +935,8 @@ export function App(): React.JSX.Element {
                             ) : (
                               <div className="muted">
                                 {hit.message.media.ocrStatus === 'pending'
-                                  ? '实拍图（可按需运行本地 OCR）'
-                                  : '图片未识别出文字'}
+                                  ? '待本地 OCR 识别'
+                                  : '图片未识别出文字（不会伪造视觉识别结果）'}
                               </div>
                             )}
                           </div>
@@ -981,7 +985,7 @@ export function App(): React.JSX.Element {
                 <aside className="detail-drawer">
                   {!candidateDetail ? (
                     <div className="empty-hint">
-                      点击左侧任意候选记录，展开原文、关联图片、本地 OCR 文字、原始文件路径及前后上下文。
+                      点击左侧任意候选记录，展开该条原文、关联图片、本地 OCR 文字、原始文件路径及前后聊天上下文。
                     </div>
                   ) : (
                     <div className="detail-body">
@@ -1124,9 +1128,9 @@ export function App(): React.JSX.Element {
                 <div className="badge-group">
                   {(
                     [
-                      ['visible', '实拍证据图'],
-                      ['keyword', '关键词相关图'],
-                      ['poster', `已过滤疑似海报核对区 (${suspectedPosterCount})`],
+                      ['visible', '全部可见图片'],
+                      ['keyword', '关键词相关图片'],
+                      ['poster', `疑似宣传海报 (${posterMediaCount})`],
                       ['duplicate', `重复文件 (${duplicateMediaCount})`],
                       ['hidden', `已隐藏 (${hiddenMediaCount})`],
                       ['trashed', `回收站 (${trashedMediaCount})`]
@@ -1158,15 +1162,7 @@ export function App(): React.JSX.Element {
                   {selectedMediaIds.size > 0 && (
                     <>
                       <span className="muted">已选 {selectedMediaIds.size} 张</span>
-                      {imageFilterMode === 'poster' ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => handleRestorePoster(Array.from(selectedMediaIds))}
-                        >
-                          移回正常证据区
-                        </button>
-                      ) : imageFilterMode !== 'hidden' && imageFilterMode !== 'trashed' ? (
+                      {imageFilterMode !== 'hidden' && imageFilterMode !== 'trashed' ? (
                         <>
                           <button
                             type="button"
@@ -1196,6 +1192,16 @@ export function App(): React.JSX.Element {
                       )}
                     </>
                   )}
+                  {posterMediaCount > 0 &&
+                    (imageFilterMode === 'poster' || imageFilterMode === 'visible') && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={handleHideAllLikelyPosters}
+                      >
+                        一键隐藏全部疑似海报 ({posterMediaCount})
+                      </button>
+                    )}
                   {(imageFilterMode === 'hidden' || imageFilterMode === 'trashed') && (
                     <button
                       type="button"
@@ -1208,27 +1214,10 @@ export function App(): React.JSX.Element {
                 </div>
               </div>
 
-              {(workspaceState?.blockedSenders || []).length > 0 && (
-                <div className="blocked-bar">
-                  <span>已屏蔽图片发送人：</span>
-                  {(workspaceState?.blockedSenders || []).map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      className="cat-chip-sm"
-                      onClick={() => handleToggleBlockSender(name)}
-                      title="点击解除屏蔽"
-                    >
-                      {name} ×
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <div className="gallery-grid">
                 {filteredGallery.length === 0 && (
                   <div className="empty-hint" style={{ gridColumn: '1 / -1' }}>
-                    当前视图下没有图片。所有隐藏、回收站与疑似海报隔离均不删除磁盘原始文件。
+                    当前视图下没有图片。所有隐藏与回收站操作均只改变应用内部状态，不会删除磁盘上的原始文件。
                   </div>
                 )}
                 {filteredGallery.map((entry) => {
@@ -1252,14 +1241,19 @@ export function App(): React.JSX.Element {
                           />
                           <span>#{entry.archiveIndex + 1}</span>
                         </label>
-                        {entry.media.suspectedPoster && (
-                          <span className="reason-badge reason-ocr">
-                            {(entry.media.suspectedPosterReasons || ['疑似海报'])[0]}
-                          </span>
-                        )}
-                        {!entry.media.suspectedPoster && entry.media.duplicateOfMediaId && (
-                          <span className="reason-badge reason-ctx">重复文件</span>
-                        )}
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {entry.media.isLikelyPoster && (
+                            <span
+                              className="reason-badge reason-ctx"
+                              title={entry.media.posterReason || '疑似宣传海报'}
+                            >
+                              疑似海报
+                            </span>
+                          )}
+                          {entry.media.duplicateOfMediaId && (
+                            <span className="reason-badge reason-ctx">重复文件</span>
+                          )}
+                        </div>
                       </div>
                       <LocalImageThumb
                         filePath={entry.media.absolutePath}
@@ -1280,29 +1274,39 @@ export function App(): React.JSX.Element {
                         {entry.media.ocrText || entry.content || entry.media.fileName}
                       </div>
                       <div className="gallery-actions">
-                        {imageFilterMode === 'poster' ? (
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            onClick={() => handleRestorePoster([entry.media.mediaId])}
-                          >
-                            移回正常证据
-                          </button>
-                        ) : entry.status === 'visible' ? (
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={() => {
+                            setActiveTab('search')
+                            void openCandidateDetail(entry.messageId)
+                          }}
+                        >
+                          看上下文
+                        </button>
+                        {entry.status === 'visible' ? (
                           <>
                             <button
                               type="button"
                               className="btn-xs"
                               onClick={() => handleMediaAction([entry.media.mediaId], 'hidden')}
                             >
-                              隐藏此图
+                              隐藏
                             </button>
                             <button
                               type="button"
                               className="btn-xs"
-                              onClick={() => handleToggleBlockSender(entry.sender)}
+                              title={`一键隐藏「${entry.sender}」发出的所有可见图片`}
+                              onClick={() => handleHideAllSenderImages(entry.sender)}
                             >
-                              屏蔽该发送人
+                              屏蔽此人图
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              onClick={() => handleMediaAction([entry.media.mediaId], 'trashed')}
+                            >
+                              回收站
                             </button>
                           </>
                         ) : (
@@ -1480,50 +1484,44 @@ export function App(): React.JSX.Element {
               </button>
             </div>
             <div className="dialog-body">
-              <div className="update-card">
-                <div className="update-card-left">
-                  <div className="update-title">
-                    {hasUpdate
-                      ? `发现新版本 v${updateInfo?.latestVersion}`
-                      : `${APP_BRAND_NAME} v${appVersion}`}
-                  </div>
-                  <div className="update-sub">
-                    {hasUpdate
-                      ? updateInfo?.releaseNotes || '包含功能优化与问题修复，点击右侧按钮一键覆盖升级。'
-                      : '当前已是最新版本'}
-                  </div>
-                  {updateProgress && (
-                    <div className="update-progress-wrap">
-                      <div className="update-progress-bar">
-                        <div
-                          className="update-progress-fill"
-                          style={{ width: `${updateProgress.percent}%` }}
-                        />
-                      </div>
-                      <span className="muted">{updateProgress.message}</span>
+              <div className="update-plan-section">
+                <div className="update-plan-label">版本与更新</div>
+                <div className="update-plan-card">
+                  <div className="update-plan-text">
+                    <div className="update-plan-title">
+                      当前版本：{APP_BRAND_NAME} v{appVersion}
                     </div>
-                  )}
-                </div>
-
-                {hasUpdate && (
-                  <div className="update-card-right">
+                    <div className="update-plan-sub">
+                      {updateProgress
+                        ? updateProgress.message
+                        : updateInfo?.hasUpdate
+                          ? `发现新版本 v${updateInfo.latestVersion}，点击右侧按钮将自动下载、校验 SHA256 并覆盖安装。`
+                          : '当前已是最新版本（Windows x64 离线桌面版）。'}
+                    </div>
+                  </div>
+                  {updateInfo?.hasUpdate && (
                     <button
                       type="button"
-                      className="btn-update-blue"
-                      disabled={updating}
+                      className="btn-update-cta"
+                      disabled={updatingApp}
                       onClick={handleInstallUpdate}
                     >
-                      {updating ? `${updateProgress?.percent ?? 0}%` : '立即更新'}
+                      {updatingApp
+                        ? updateProgress?.stage === 'downloading'
+                          ? `下载中 ${updateProgress.percent}%`
+                          : updateProgress?.stage === 'verifying'
+                            ? '校验中…'
+                            : '安装中…'
+                        : `立即更新 v${updateInfo.latestVersion}`}
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-
-              <p className="muted" style={{ margin: 0 }}>
-                纯离线核心处理、零外部 AI API、零账号登录、不上传任何聊天记录或图片。仅在打开「关于」页或启动时静默检查 GitHub Releases 公开版本信息，断网自动跳过。
+              <p className="muted">
+                纯离线运行、零外部 AI API、零账号登录、不上传任何聊天记录或图片。所有检索、本地 OCR、图片清洗、分类与静态网页导出均在您的本地电脑完成。
               </p>
-              <p className="muted" style={{ margin: 0 }}>
-                上游开源致谢：基于 <strong>Wxw-Gu/TraceMemo</strong> 二次开发并深度裁剪，保留其开源许可证与第三方版权声明。
+              <p className="muted">
+                上游开源致谢：本项目基于 <strong>Wxw-Gu/TraceMemo</strong> 二次开发并深度裁剪，保留其开源许可证与第三方版权声明。
               </p>
             </div>
           </div>
