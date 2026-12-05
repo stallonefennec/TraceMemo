@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { classifyMessageEvidence } from '../shared/lucky-search'
+import { analyzeImageFileWithElectron, detectSuspectedPosters } from './lucky-image-filter'
 import type {
   LuckyConversation,
   LuckyDataset,
@@ -286,6 +287,7 @@ export async function importTraceMemoExport(
   const firstMediaBySha256 = new Map<string, string>()
   const senderSet = new Set<string>()
   const messages: LuckyMessage[] = []
+  const allMediaItems: LuckyMediaItem[] = []
 
   let imageCount = 0
   let existingImageCount = 0
@@ -378,6 +380,8 @@ export async function importTraceMemoExport(
               ? 'done'
               : 'pending'
 
+      const metrics = kind === 'image' && exists ? analyzeImageFileWithElectron(absolutePath) : null
+
       if (kind === 'image') {
         imageCount += 1
         if (exists) existingImageCount += 1
@@ -396,11 +400,14 @@ export async function importTraceMemoExport(
         sizeBytes,
         sha256,
         duplicateOfMediaId,
+        dHash: metrics?.dHash,
+        solidColorRatio: metrics?.solidColorRatio,
         ocrText,
         ocrStatus,
         ocrEngine: cachedOcr?.engine,
         ocrLanguage: cachedOcr?.language
       }
+      allMediaItems.push(media)
     }
 
     const autoCategories = classifyMessageEvidence({ content, quoteText, media })
@@ -424,6 +431,8 @@ export async function importTraceMemoExport(
     })
   }
 
+  const suspectedPosterCount = detectSuspectedPosters(allMediaItems)
+
   const datasetId = createHash('sha1')
     .update(`${resolve(inputPath)}::${messages.length}::${archiveName}`)
     .digest('hex')
@@ -440,6 +449,7 @@ export async function importTraceMemoExport(
     imageCount,
     existingImageCount,
     duplicateImageCount,
+    suspectedPosterCount,
     ocrCompletedCount,
     dateRange: { start: minDate, end: maxDate },
     conversations: Array.from(convMap.values()),

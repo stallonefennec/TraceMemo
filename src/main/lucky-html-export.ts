@@ -10,7 +10,11 @@ import {
   type LuckyHtmlExportResult,
   type LuckyWorkspaceState
 } from '../shared/lucky-evidence'
-import { getEffectiveCategories, getMediaStatus } from '../shared/lucky-search'
+import {
+  getEffectiveCategories,
+  getMediaStatus,
+  isEffectiveSuspectedPoster
+} from '../shared/lucky-search'
 
 function safeFolderName(name: string): string {
   const cleaned = String(name || '证据档案')
@@ -59,7 +63,6 @@ export function renderLuckyStaticHtml(title: string): string {
   --text: #1d2a25;
   --muted: #64736c;
   --border: #d8e2dc;
-  --mine: #d9f0e2;
   --accent: #176b57;
   --accent-soft: #e4f2ec;
   --warn-bg: #fff6e6;
@@ -97,7 +100,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 .archive-title {
@@ -131,30 +134,27 @@ body {
   font: inherit;
   outline: none;
 }
-.search-wrap input[type="search"]:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px #176b571c;
-}
 select, button {
   font: inherit;
   border-radius: 9px;
   border: 1px solid var(--border);
   background: #f8fbf9;
   color: var(--text);
-  padding: 6px 11px;
+  padding: 5px 10px;
   cursor: pointer;
 }
 button:hover, select:hover { border-color: #9dc5b5; background: var(--accent-soft); }
 button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { color: var(--danger); border-color: #e6b8b3; background: #fff5f4; }
-button.danger:hover { background: #fde6e4; }
+.btn-xs { font-size: 11.5px; padding: 2px 7px; border-radius: 6px; }
 .count-badge { font-size: 12px; color: var(--muted); font-weight: 600; }
-.candidate-panel {
+.candidate-panel, .poster-panel {
   background: #f7faf8;
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 10px 12px;
 }
+.poster-panel { background: #fffbf2; border-color: #eed9a8; }
 .candidate-head {
   display: flex;
   align-items: center;
@@ -162,14 +162,18 @@ button.danger:hover { background: #fde6e4; }
   gap: 8px;
   flex-wrap: wrap;
 }
-.candidate-cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
+.candidate-cards { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .candidate-panel.collapsed .candidate-cards,
 .candidate-panel.collapsed .candidate-note { display: none; }
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.poster-panel.collapsed .poster-grid { display: none; }
 .cat-btn {
   display: inline-flex;
   align-items: baseline;
@@ -185,7 +189,7 @@ button.danger:hover { background: #fde6e4; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: 10px;
   background: var(--accent-soft);
   border: 1px solid #b8d8ca;
@@ -206,7 +210,7 @@ button.danger:hover { background: #fde6e4; }
   overflow-y: auto;
   font-size: 12px;
 }
-.tl-year-btn, .tl-month-btn, .tl-day-btn {
+.tl-year-btn, .tl-day-btn {
   width: 100%;
   text-align: left;
   border: none;
@@ -217,9 +221,8 @@ button.danger:hover { background: #fde6e4; }
   justify-content: space-between;
 }
 .tl-year-btn { font-weight: 700; }
-.tl-month-btn { padding-left: 16px; }
-.tl-day-btn { padding-left: 28px; color: var(--muted); }
-.tl-day-btn.active, .tl-month-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tl-day-btn { padding-left: 20px; color: var(--muted); }
+.tl-day-btn.active, .tl-year-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .messages {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -277,17 +280,18 @@ button.danger:hover { background: #fde6e4; }
   display: inline-flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 420px;
+  max-width: 440px;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 8px;
   background: #fff;
 }
-.media-card-head {
+.media-card-head, .media-card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
   font-size: 12px;
   color: var(--muted);
 }
@@ -309,12 +313,7 @@ button.danger:hover { background: #fde6e4; }
   white-space: pre-wrap;
 }
 mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; }
-.footer {
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
-  padding: 4px 0;
-}
+.footer { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 0; }
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -384,7 +383,6 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
             <option value="video">视频</option>
             <option value="voice">语音</option>
             <option value="file">文件</option>
-            <option value="system">系统</option>
           </select>
           <span class="count-badge" id="count"></span>
         </div>
@@ -400,6 +398,7 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
         <div style="display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap;">
           <button type="button" id="btn-open-hidden">已隐藏 <span id="hidden-count">0</span></button>
           <button type="button" id="btn-open-trash">回收站 <span id="trash-count">0</span></button>
+          <button type="button" id="btn-open-blocked">已屏蔽发送人 <span id="blocked-count">0</span></button>
         </div>
       </div>
 
@@ -413,9 +412,17 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
           <button type="button" id="btn-collapse-panel">折叠分类</button>
         </div>
         <div class="candidate-cards" id="candidate-cards"></div>
-        <div class="candidate-note" id="candidate-note">
-          以下数量系根据当前导入微信资料按本地可解释规则整理，原始聊天记录及时间均未经篡改。
+        <div class="candidate-note">
+          默认视图优先展示强关联实拍证据；被识别为同模板宣传图/纯色海报的图片已归入下方核对区，绝不永久删除。
         </div>
+      </section>
+
+      <section class="poster-panel collapsed" id="poster-panel" hidden aria-label="已过滤疑似海报核对区">
+        <div class="candidate-head">
+          <strong>已过滤疑似海报核对区（<span id="poster-count">0</span> 张，防误杀可随时移回）</strong>
+          <button type="button" id="btn-toggle-poster">展开核对</button>
+        </div>
+        <div class="poster-grid" id="poster-grid"></div>
       </section>
     </header>
 
@@ -458,24 +465,35 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     categoryCounts: {},
     messageMeta: {},
     contextByCategory: {},
-    initialMediaStatus: {}
+    initialMediaStatus: {},
+    initialBlockedSenders: []
   }
 
   const allMessages = Array.isArray(archive.messages) ? archive.messages : []
   const conversations = Array.isArray(archive.conversations) ? archive.conversations : []
-  const STORAGE_KEY = 'lucky-zhifou-review-' + (evidence.datasetId || 'default')
+  const STORAGE_KEY = 'lucky-zhifou-review-v2-' + (evidence.datasetId || 'default')
 
-  const loadReviewState = () => {
+  const loadState = () => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
-      if (saved && typeof saved === 'object') return saved
+      if (saved && typeof saved === 'object') {
+        return {
+          mediaStatus: saved.mediaStatus || {},
+          blockedSenders: Array.isArray(saved.blockedSenders) ? saved.blockedSenders : [],
+          restoredPosters: Array.isArray(saved.restoredPosters) ? saved.restoredPosters : []
+        }
+      }
     } catch {}
-    return Object.assign({}, evidence.initialMediaStatus || {})
+    return {
+      mediaStatus: Object.assign({}, evidence.initialMediaStatus || {}),
+      blockedSenders: Array.isArray(evidence.initialBlockedSenders) ? evidence.initialBlockedSenders.slice() : [],
+      restoredPosters: []
+    }
   }
 
-  let mediaStatus = loadReviewState()
-  const saveReviewState = () => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(mediaStatus)) } catch {}
+  let reviewState = loadState()
+  const saveState = () => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(reviewState)) } catch {}
   }
 
   let activeCategory = 'all'
@@ -496,12 +514,17 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     btnShowAll: document.getElementById('btn-show-all'),
     btnToggleContext: document.getElementById('btn-toggle-context'),
     btnCollapsePanel: document.getElementById('btn-collapse-panel'),
+    posterPanel: document.getElementById('poster-panel'),
+    posterCount: document.getElementById('poster-count'),
+    posterGrid: document.getElementById('poster-grid'),
+    btnTogglePoster: document.getElementById('btn-toggle-poster'),
     timeline: document.getElementById('timeline'),
     messages: document.getElementById('messages'),
     selectionBar: document.getElementById('selection-bar'),
     selectionCount: document.getElementById('selection-count'),
     hiddenCount: document.getElementById('hidden-count'),
     trashCount: document.getElementById('trash-count'),
+    blockedCount: document.getElementById('blocked-count'),
     managerModal: document.getElementById('manager-modal'),
     managerTitle: document.getElementById('manager-title'),
     managerList: document.getElementById('manager-list'),
@@ -524,6 +547,8 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
 
   const getMeta = (idx) => evidence.messageMeta[String(idx)] || {}
   const getDateKey = (msg) => String(msg.datetime || '').slice(0, 10)
+  const isPosterFiltered = (meta) =>
+    Boolean(meta.suspectedPoster) && !reviewState.restoredPosters.includes(meta.mediaId)
 
   const renderConversationSelect = () => {
     const opts = ['<option value="all">全部群聊 (' + conversations.length + ')</option>']
@@ -546,15 +571,35 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     els.btnToggleContext.textContent = showContext ? '隐藏上下文' : '查看上下文'
   }
 
+  const renderPosterPanel = () => {
+    const posters = []
+    for (let i = 0; i < allMessages.length; i += 1) {
+      const meta = getMeta(i)
+      if (meta.mediaKind === 'image' && isPosterFiltered(meta)) {
+        posters.push({ msg: allMessages[i], meta })
+      }
+    }
+    els.posterCount.textContent = String(posters.length)
+    els.posterPanel.hidden = posters.length === 0
+    els.posterGrid.innerHTML = posters.map(({ msg, meta }) =>
+      '<div class="media-card">' +
+        '<img src="' + esc(msg.exportMediaUrl || '') + '" alt="' + esc(meta.fileName || '') + '" style="max-height:110px;" data-preview="' + esc(msg.exportMediaUrl || '') + '">' +
+        '<div style="font-size:11.5px;">' + esc(msg.name || '') + ' · ' + esc((meta.suspectedPosterReasons || []).join(' / ')) + '</div>' +
+        '<button type="button" class="btn-xs" data-unfilter-poster="' + esc(meta.mediaId) + '">移回正常证据</button>' +
+      '</div>'
+    ).join('')
+  }
+
   const updateReviewBadges = () => {
     let hidden = 0
     let trash = 0
-    Object.values(mediaStatus).forEach((st) => {
+    Object.values(reviewState.mediaStatus).forEach((st) => {
       if (st === 'hidden') hidden += 1
       if (st === 'trashed') trash += 1
     })
     els.hiddenCount.textContent = String(hidden)
     els.trashCount.textContent = String(trash)
+    els.blockedCount.textContent = String(reviewState.blockedSenders.length)
     els.selectionBar.hidden = selectedMediaIds.size === 0
     els.selectionCount.textContent = '已选择 ' + selectedMediaIds.size + ' 张'
   }
@@ -587,8 +632,10 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
       }
 
       if (meta.mediaId) {
-        const st = mediaStatus[meta.mediaId] || 'visible'
+        const st = reviewState.mediaStatus[meta.mediaId] || 'visible'
         if (st === 'hidden' || st === 'trashed') continue
+        if (meta.mediaKind === 'image' && reviewState.blockedSenders.includes(msg.name || '')) continue
+        if (meta.mediaKind === 'image' && isPosterFiltered(meta)) continue
       }
 
       if (term) {
@@ -661,6 +708,10 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
             '</div>' +
             '<img src="' + esc(msg.exportMediaUrl) + '" alt="' + esc(meta.fileName || '图片') + '" data-preview="' + esc(msg.exportMediaUrl) + '" loading="lazy">' +
             ocrBlock +
+            '<div class="media-card-foot">' +
+              '<button type="button" class="btn-xs" data-hide-one="' + esc(meta.mediaId) + '">隐藏此图</button>' +
+              '<button type="button" class="btn-xs" data-block-sender="' + esc(msg.name || '') + '">屏蔽该发送人的图片</button>' +
+            '</div>' +
           '</div>'
       } else if (msg.exportMediaUrl) {
         mediaHtml = '<div class="media-card"><a href="' + esc(msg.exportMediaUrl) + '" target="_blank">' + esc(meta.fileName || '打开附件') + '</a></div>'
@@ -690,12 +741,24 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
       return
     }
     els.managerModal.hidden = false
+    if (managerMode === 'blocked') {
+      els.managerTitle.textContent = '已屏蔽图片发送人（可随时解除）'
+      if (reviewState.blockedSenders.length === 0) {
+        els.managerList.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:24px;">暂无已屏蔽发送人</div>'
+        return
+      }
+      els.managerList.innerHTML = reviewState.blockedSenders.map((name) =>
+        '<div class="media-card"><strong>' + esc(name) + '</strong><button type="button" data-unblock-sender="' + esc(name) + '">解除屏蔽</button></div>'
+      ).join('')
+      return
+    }
+
     els.managerTitle.textContent = managerMode === 'trash' ? '回收站图片（可还原）' : '已隐藏图片（可还原）'
     const entries = []
     for (let i = 0; i < allMessages.length; i += 1) {
       const meta = getMeta(i)
       if (!meta.mediaId) continue
-      if (mediaStatus[meta.mediaId] === managerMode) {
+      if (reviewState.mediaStatus[meta.mediaId] === managerMode) {
         entries.push({ msg: allMessages[i], meta })
       }
     }
@@ -737,6 +800,27 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     const collapsed = els.candidatePanel.classList.toggle('collapsed')
     els.btnCollapsePanel.textContent = collapsed ? '展开分类' : '折叠分类'
   })
+  els.btnTogglePoster.addEventListener('click', () => {
+    const collapsed = els.posterPanel.classList.toggle('collapsed')
+    els.btnTogglePoster.textContent = collapsed ? '展开核对' : '收起核对'
+  })
+  els.posterGrid.addEventListener('click', (e) => {
+    const img = e.target.closest('[data-preview]')
+    if (img) {
+      els.lightboxImg.src = img.dataset.preview
+      els.lightbox.hidden = false
+      return
+    }
+    const btn = e.target.closest('[data-unfilter-poster]')
+    if (!btn) return
+    const id = btn.dataset.unfilterPoster
+    if (!reviewState.restoredPosters.includes(id)) {
+      reviewState.restoredPosters.push(id)
+      saveState()
+      renderPosterPanel()
+      renderMessages()
+    }
+  })
   els.timeline.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-date]')
     if (!btn) return
@@ -751,6 +835,25 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     updateReviewBadges()
   })
   els.messages.addEventListener('click', (e) => {
+    const hideOne = e.target.closest('[data-hide-one]')
+    if (hideOne) {
+      reviewState.mediaStatus[hideOne.dataset.hideOne] = 'hidden'
+      saveState()
+      updateReviewBadges()
+      renderMessages()
+      return
+    }
+    const blockBtn = e.target.closest('[data-block-sender]')
+    if (blockBtn) {
+      const name = blockBtn.dataset.blockSender
+      if (name && !reviewState.blockedSenders.includes(name)) {
+        reviewState.blockedSenders.push(name)
+        saveState()
+        updateReviewBadges()
+        renderMessages()
+      }
+      return
+    }
     const img = e.target.closest('[data-preview]')
     if (!img) return
     els.lightboxImg.src = img.dataset.preview
@@ -764,36 +867,50 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     renderMessages()
   })
   document.getElementById('btn-hide-selected').addEventListener('click', () => {
-    selectedMediaIds.forEach((id) => { mediaStatus[id] = 'hidden' })
+    selectedMediaIds.forEach((id) => { reviewState.mediaStatus[id] = 'hidden' })
     selectedMediaIds.clear()
-    saveReviewState()
+    saveState()
     updateReviewBadges()
     renderMessages()
   })
   document.getElementById('btn-trash-selected').addEventListener('click', () => {
-    selectedMediaIds.forEach((id) => { mediaStatus[id] = 'trashed' })
+    selectedMediaIds.forEach((id) => { reviewState.mediaStatus[id] = 'trashed' })
     selectedMediaIds.clear()
-    saveReviewState()
+    saveState()
     updateReviewBadges()
     renderMessages()
   })
   document.getElementById('btn-open-hidden').addEventListener('click', () => { managerMode = 'hidden'; renderManager() })
   document.getElementById('btn-open-trash').addEventListener('click', () => { managerMode = 'trash'; renderManager() })
+  document.getElementById('btn-open-blocked').addEventListener('click', () => { managerMode = 'blocked'; renderManager() })
   document.getElementById('btn-close-manager').addEventListener('click', () => { managerMode = ''; renderManager() })
   document.getElementById('btn-restore-all').addEventListener('click', () => {
-    Object.keys(mediaStatus).forEach((id) => {
-      if (mediaStatus[id] === managerMode) delete mediaStatus[id]
-    })
-    saveReviewState()
+    if (managerMode === 'blocked') {
+      reviewState.blockedSenders = []
+    } else {
+      Object.keys(reviewState.mediaStatus).forEach((id) => {
+        if (reviewState.mediaStatus[id] === managerMode) delete reviewState.mediaStatus[id]
+      })
+    }
+    saveState()
     updateReviewBadges()
     renderManager()
     renderMessages()
   })
   els.managerList.addEventListener('click', (e) => {
+    const unblock = e.target.closest('[data-unblock-sender]')
+    if (unblock) {
+      reviewState.blockedSenders = reviewState.blockedSenders.filter((s) => s !== unblock.dataset.unblockSender)
+      saveState()
+      updateReviewBadges()
+      renderManager()
+      renderMessages()
+      return
+    }
     const btn = e.target.closest('[data-restore-media]')
     if (!btn) return
-    delete mediaStatus[btn.dataset.restoreMedia]
-    saveReviewState()
+    delete reviewState.mediaStatus[btn.dataset.restoreMedia]
+    saveState()
     updateReviewBadges()
     renderManager()
     renderMessages()
@@ -801,6 +918,7 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
 
   renderConversationSelect()
   renderCandidateCards()
+  renderPosterPanel()
   updateReviewBadges()
   renderMessages()
 })()
@@ -845,7 +963,9 @@ export async function exportLuckyStaticHtml(
 
     let exportedMediaCount = 0
     let candidateCount = 0
+    let suspectedPosterCount = 0
     const categoryIndices: Record<string, number[]> = {}
+    const allowCrossSender = Boolean(options.allowCrossSenderContext)
 
     for (let i = 0; i < dataset.messages.length; i += 1) {
       const msg = dataset.messages[i]
@@ -856,6 +976,9 @@ export async function exportLuckyStaticHtml(
         if (!categoryIndices[cat]) categoryIndices[cat] = []
         categoryIndices[cat].push(i)
       }
+
+      const posterFlag = isEffectiveSuspectedPoster(msg, state)
+      if (posterFlag) suspectedPosterCount += 1
 
       let exportMediaUrl = ''
       let mediaStatusValue: string | undefined
@@ -907,6 +1030,8 @@ export async function exportLuckyStaticHtml(
         fileName: msg.media?.fileName || '',
         ocrText: msg.media?.ocrText || '',
         isDuplicate: Boolean(msg.media?.duplicateOfMediaId),
+        suspectedPoster: posterFlag,
+        suspectedPosterReasons: msg.media?.suspectedPosterReasons || [],
         relevance: state.relevanceMarks[msg.id] || 'unreviewed'
       }
     }
@@ -916,14 +1041,15 @@ export async function exportLuckyStaticHtml(
       const coreSet = new Set(indices)
       for (const anchorIdx of indices) {
         const anchor = dataset.messages[anchorIdx]
-        for (let j = Math.max(0, anchorIdx - 4); j <= Math.min(dataset.messages.length - 1, anchorIdx + 4); j += 1) {
+        for (let j = Math.max(0, anchorIdx - 6); j <= Math.min(dataset.messages.length - 1, anchorIdx + 6); j += 1) {
           if (coreSet.has(j)) continue
           const neighbor = dataset.messages[j]
           if (neighbor.conversationId !== anchor.conversationId) continue
+          if (!allowCrossSender && neighbor.sender !== anchor.sender) continue
           if (
             anchor.createTime > 0 &&
             neighbor.createTime > 0 &&
-            Math.abs(neighbor.createTime - anchor.createTime) <= 900
+            Math.abs(neighbor.createTime - anchor.createTime) <= 120
           ) {
             ctxSet.add(j)
           }
@@ -941,14 +1067,15 @@ export async function exportLuckyStaticHtml(
     }
 
     const evidenceIndexPayload = {
-      version: 1,
+      version: 2,
       generator: APP_BRAND_NAME,
       datasetId: dataset.datasetId,
       categories,
       categoryCounts,
       messageMeta,
       contextByCategory,
-      initialMediaStatus
+      initialMediaStatus,
+      initialBlockedSenders: state.blockedSenders || []
     }
 
     await writeFile(
@@ -970,7 +1097,8 @@ export async function exportLuckyStaticHtml(
       indexPath,
       messageCount: exportedMessages.length,
       exportedMediaCount,
-      candidateCount
+      candidateCount,
+      suspectedPosterCount
     }
   } catch (error) {
     return {

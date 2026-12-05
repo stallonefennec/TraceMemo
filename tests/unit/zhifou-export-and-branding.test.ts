@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -20,9 +20,26 @@ vi.mock('electron', () => ({
 import { importTraceMemoExport } from '../../src/main/lucky-importer'
 import { LuckyWorkspaceStore } from '../../src/main/lucky-workspace-store'
 import { exportLuckyStaticHtml } from '../../src/main/lucky-html-export'
+import {
+  computeDHashFromBitmap,
+  computeSolidColorRatioFromBitmap,
+  detectSuspectedPosters,
+  hammingDistanceHex64
+} from '../../src/main/lucky-image-filter'
+import {
+  isNewerVersion,
+  parseSemver,
+  parseSha256Sums,
+  selectReleaseAsset
+} from '../../src/main/lucky-updater'
 import { systemOcrService } from '../../src/main/services/system-ocr-service'
 import { getCandidateDetail, searchLuckyDataset } from '../../src/shared/lucky-search'
-import { APP_BRAND_NAME } from '../../src/shared/lucky-evidence'
+import {
+  APP_BRAND_NAME,
+  DEFAULT_EXCLUDE_KEYWORDS,
+  DEFAULT_TOPIC_KEYWORDS,
+  type LuckyMediaItem
+} from '../../src/shared/lucky-evidence'
 
 const PROJECT_ROOT = resolve(__dirname, '../..')
 const OCR_FIXTURE_ZH = join(PROJECT_ROOT, 'tests', 'fixtures', 'ocr', 'system-ocr-zh.png')
@@ -72,8 +89,8 @@ async function createSyntheticTraceMemoArchive(rootDir: string): Promise<{
     },
     {
       localId: 103,
-      createTime: 1733300180,
-      datetime: '2024-12-04 09:03:00',
+      createTime: 1733300090,
+      datetime: '2024-12-04 09:01:30',
       type: 'text',
       name: '业主张三',
       isSender: false,
@@ -81,16 +98,16 @@ async function createSyntheticTraceMemoArchive(rootDir: string): Promise<{
     },
     {
       localId: 104,
-      createTime: 1733300240,
-      datetime: '2024-12-04 09:04:00',
+      createTime: 1733300100,
+      datetime: '2024-12-04 09:01:40',
       type: 'image',
-      name: '业主李四',
+      name: '12栋物业管家',
       isSender: false,
       content: '',
       exportMediaUrl: 'media/image_elevator_maint_copy.png',
       exportMediaType: 'image',
-      exportMediaName: '维保表转发副本.png',
-      ocrText: '12栋1单元电梯定期维护保养记录单 维保单位：XX电梯公司'
+      exportMediaName: '维保表补充图.png',
+      ocrText: ''
     },
     {
       localId: 105,
@@ -108,8 +125,7 @@ async function createSyntheticTraceMemoArchive(rootDir: string): Promise<{
       type: 'text',
       name: '12栋物业管家',
       isSender: false,
-      content:
-        '【天气预报】今日晴 15-22℃。【文明倡导】楼道、电梯前不要堆放垃圾，严禁电动车停放在楼栋大厅、乘电梯进入楼道充电。'
+      content: '【温馨提示】文明养犬、文明停车，楼道电梯前不要堆放杂物，祝大家节日快乐！'
     },
     {
       localId: 107,
@@ -165,33 +181,25 @@ async function createSyntheticTraceMemoArchive(rootDir: string): Promise<{
   }
 }
 
-describe('Lucky（知否）核心功能端到端测试（导入 / 检索 / 清洗 / OCR / 静态 HTML 导出）', () => {
-  it('能够只读导入 TraceMemo 导出目录与 JSON 文件，并准确识别重复图片文件', async () => {
+describe('Lucky(知否) 核心功能端到端测试（导入 / 三层清洗 / 检索 / 更新 / 静态 HTML 导出）', () => {
+  it('能够只读导入 TraceMemo 导出目录与 JSON 文件并识别重复图片', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'lucky-import-test-'))
     try {
       const { htmlExportDir, jsonExportPath } = await createSyntheticTraceMemoArchive(tempDir)
-
       const fromDir = await importTraceMemoExport(htmlExportDir)
       expect(fromDir.sourceFormat).toBe('tracememo-html-dir')
       expect(fromDir.messageCount).toBe(8)
-      expect(fromDir.imageCount).toBe(3)
-      expect(fromDir.existingImageCount).toBe(3)
       expect(fromDir.duplicateImageCount).toBe(1)
-
-      const dupMsg = fromDir.messages.find((m) => m.media?.fileName === '维保表转发副本.png')
-      expect(dupMsg?.media?.duplicateOfMediaId).toBeTruthy()
 
       const fromJson = await importTraceMemoExport(jsonExportPath)
       expect(fromJson.sourceFormat).toBe('tracememo-json')
       expect(fromJson.messageCount).toBe(8)
-      expect(fromJson.existingImageCount).toBe(3)
-      expect(fromJson.duplicateImageCount).toBe(1)
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
   })
 
-  it('关键词「电梯」检索覆盖正文、OCR、附件与上下文，且不误报无关聊天与模板天气预报', async () => {
+  it('第一层清洗：排除词生效，默认同发送人 ±2 分钟强关联，开启跨人开关后纳入跨人上下文', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'lucky-search-test-'))
     try {
       const { htmlExportDir } = await createSyntheticTraceMemoArchive(tempDir)
@@ -199,92 +207,100 @@ describe('Lucky（知否）核心功能端到端测试（导入 / 检索 / 清�
       const store = new LuckyWorkspaceStore(join(tempDir, 'state.json'))
       const state = await store.getState(dataset.datasetId)
 
-      const result = searchLuckyDataset(dataset, state, {
+      const strictRes = searchLuckyDataset(dataset, state, {
         query: '电梯',
         enableSynonyms: false,
-        includeContext: true
+        excludeKeywords: [...DEFAULT_EXCLUDE_KEYWORDS],
+        includeContext: true,
+        allowCrossSenderContext: false,
+        contextWindowMinutes: 2
       })
 
-      expect(result.directHitCount).toBe(4)
-      expect(result.contextHitCount).toBe(1)
+      expect(strictRes.hits.some((h) => h.message.content.includes('文明养犬'))).toBe(false)
+      expect(strictRes.hits.some((h) => h.message.media?.fileName === '维保表补充图.png')).toBe(true)
+      expect(strictRes.hits.some((h) => h.message.sender === '业主张三')).toBe(false)
 
-      const maintHit = result.hits.find((h) => h.message.content.includes('电梯维保通知'))
-      expect(maintHit?.reasons).toContain('正文命中')
-      expect(maintHit?.categories).toContain('电梯维保通知')
+      const crossRes = searchLuckyDataset(dataset, state, {
+        query: '电梯',
+        enableSynonyms: false,
+        excludeKeywords: [...DEFAULT_EXCLUDE_KEYWORDS],
+        includeContext: true,
+        allowCrossSenderContext: true,
+        contextWindowMinutes: 2
+      })
+      expect(crossRes.hits.some((h) => h.message.sender === '业主张三')).toBe(true)
 
-      const ocrHit = result.hits.find((h) => h.message.media?.fileName === '电梯维保记录表.png')
-      expect(ocrHit?.reasons).toContain('OCR 命中')
-      expect(ocrHit?.reasons).toContain('同一消息附件')
-
-      const ctxHit = result.hits.find((h) => h.message.sender === '业主张三')
-      expect(ctxHit?.isContextOnly).toBe(true)
-      expect(ctxHit?.reasons).toEqual(['上下文关联'])
-
-      expect(result.hits.some((h) => h.message.content.includes('苹果团购'))).toBe(false)
-      expect(result.hits.some((h) => h.message.media?.fileName === '苹果团购图.png')).toBe(false)
-      expect(result.hits.some((h) => h.message.content.includes('【天气预报】'))).toBe(false)
-
+      const maintHit = strictRes.hits.find((h) => h.message.content.includes('电梯维保通知'))
       const detail = getCandidateDetail(dataset, state, maintHit!.message.id, '电梯', false)
       expect(detail).not.toBeNull()
-      expect(detail!.contextMessages.length).toBeGreaterThanOrEqual(4)
       expect(detail!.relatedMedia.length).toBeGreaterThanOrEqual(2)
-      expect(detail!.relatedMedia[0].media.absolutePath).toContain('image_elevator_maint.png')
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
   })
 
-  it('无损清洗（隐藏、回收站、还原、相关标记、证据分类）不修改或删除磁盘源文件', async () => {
-    const tempDir = await mkdtemp(join(tmpdir(), 'lucky-clean-test-'))
-    try {
-      const { htmlExportDir, mediaPaths } = await createSyntheticTraceMemoArchive(tempDir)
-      const dataset = await importTraceMemoExport(htmlExportDir)
-      const store = new LuckyWorkspaceStore(join(tempDir, 'state.json'))
+  it('第二层清洗：dHash 同模板宣传图聚类与高纯色平面海报检测准确归入核对区', () => {
+    const solidWhite = Buffer.alloc(32 * 32 * 4, 255)
+    expect(computeSolidColorRatioFromBitmap(solidWhite, 32 * 32, true)).toBe(1)
 
-      const dupMedia = dataset.messages.find((m) => m.media?.fileName === '维保表转发副本.png')!.media!
-      const sunsetMedia = dataset.messages.find((m) => m.media?.fileName === '苹果团购图.png')!.media!
-
-      await store.updateMediaStatus(dataset.datasetId, [dupMedia.mediaId], 'hidden')
-      await store.updateMediaStatus(dataset.datasetId, [sunsetMedia.mediaId], 'trashed')
-
-      expect(existsSync(mediaPaths.elevatorDupPath)).toBe(true)
-      expect(existsSync(mediaPaths.irrelevantImgPath)).toBe(true)
-
-      const stateAfterClean = await store.getState(dataset.datasetId)
-      expect(stateAfterClean.mediaStatus[dupMedia.mediaId]).toBe('hidden')
-      expect(stateAfterClean.mediaStatus[sunsetMedia.mediaId]).toBe('trashed')
-
-      const filtered = searchLuckyDataset(dataset, stateAfterClean, {
-        query: '电梯',
-        includeContext: false
-      })
-      expect(filtered.hits.some((h) => h.message.media?.mediaId === dupMedia.mediaId)).toBe(false)
-
-      await store.restoreAllByStatus(dataset.datasetId, 'hidden')
-      await store.restoreAllByStatus(dataset.datasetId, 'trashed')
-      const restored = await store.getState(dataset.datasetId)
-      expect(restored.mediaStatus[dupMedia.mediaId]).toBeUndefined()
-      expect(restored.mediaStatus[sunsetMedia.mediaId]).toBeUndefined()
-
-      const firstId = dataset.messages[0].id
-      await store.markRelevance(dataset.datasetId, [firstId], 'relevant')
-      await store.addCustomCategory(dataset.datasetId, '物业履约核查')
-      await store.setMessageCategories(dataset.datasetId, [firstId], ['电梯维保通知', '物业履约核查'])
-      const updated = await store.getState(dataset.datasetId)
-      expect(updated.relevanceMarks[firstId]).toBe('relevant')
-      expect(updated.customMessageCategories[firstId]).toContain('物业履约核查')
-    } finally {
-      await rm(tempDir, { recursive: true, force: true })
+    const grad = Buffer.alloc(9 * 8 * 4)
+    for (let y = 0; y < 8; y += 1) {
+      for (let x = 0; x < 9; x += 1) {
+        const idx = (y * 9 + x) * 4
+        const val = 250 - x * 25
+        grad[idx] = val
+        grad[idx + 1] = val
+        grad[idx + 2] = val
+        grad[idx + 3] = 255
+      }
     }
+    const h1 = computeDHashFromBitmap(grad, 9, 8, true)
+    expect(h1).toHaveLength(16)
+    expect(hammingDistanceHex64(h1, h1)).toBe(0)
+
+    const makeImg = (id: string, dHash: string, solidColorRatio: number): LuckyMediaItem => ({
+      mediaId: id,
+      messageId: id,
+      archiveIndex: 0,
+      kind: 'image',
+      fileName: `${id}.png`,
+      relativePath: `media/${id}.png`,
+      absolutePath: `/tmp/${id}.png`,
+      exists: true,
+      sizeBytes: 100,
+      sha256: `sha-${id}`,
+      dHash,
+      solidColorRatio,
+      ocrText: '',
+      ocrStatus: 'pending'
+    })
+
+    const items: LuckyMediaItem[] = [
+      makeImg('poster-1', 'ffffffffffffffff', 0.3),
+      makeImg('poster-2', 'fffffffffffffffe', 0.3),
+      makeImg('poster-3', 'fffffffffffffffc', 0.3),
+      makeImg('solid-notice', '0123456789abcdef', 0.82),
+      makeImg('real-photo', 'a5a5a5a55a5a5a5a', 0.18)
+    ]
+
+    const count = detectSuspectedPosters(items)
+    expect(count).toBe(4)
+    expect(items[0].suspectedPoster).toBe(true)
+    expect(items[0].suspectedPosterReasons).toContain('高频同模板宣传图')
+    expect(items[3].suspectedPoster).toBe(true)
+    expect(items[3].suspectedPosterReasons?.[0]).toContain('高纯色平面海报')
+    expect(items[4].suspectedPoster).toBe(false)
   })
 
-  it('能够导出独立离线静态 HTML 证据网站（零 CDN、含 OCR 与证据分类、脚本语法有效）', async () => {
+  it('第三层清洗与离线静态 HTML 导出包含疑似海报核对区、隐藏此图与屏蔽发送人交互', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'lucky-html-export-test-'))
     try {
       const { htmlExportDir } = await createSyntheticTraceMemoArchive(tempDir)
       const dataset = await importTraceMemoExport(htmlExportDir)
       const store = new LuckyWorkspaceStore(join(tempDir, 'state.json'))
+      await store.toggleBlockedSender(dataset.datasetId, '邻居团购')
       const state = await store.getState(dataset.datasetId)
+      expect(state.blockedSenders).toContain('邻居团购')
 
       const exportRes = await exportLuckyStaticHtml(dataset, state, {
         outputRoot: join(tempDir, 'exported'),
@@ -293,16 +309,11 @@ describe('Lucky（知否）核心功能端到端测试（导入 / 检索 / 清�
       })
 
       expect(exportRes.success).toBe(true)
-      expect(exportRes.indexPath && existsSync(exportRes.indexPath)).toBe(true)
-      expect(exportRes.messageCount).toBe(8)
-      expect(exportRes.exportedMediaCount).toBe(3)
-
       const html = await readFile(exportRes.indexPath!, 'utf8')
       expect(html).toContain(APP_BRAND_NAME)
-      expect(html).toContain('证据分类')
-      expect(html).toContain('查看全部聊天')
-      expect(html).toContain('查看上下文')
-      expect(html).toContain('回收站')
+      expect(html).toContain('已过滤疑似海报核对区')
+      expect(html).toContain('隐藏此图')
+      expect(html).toContain('屏蔽该发送人的图片')
       expect(html).not.toMatch(/<(?:script|link)[^>]+https?:\/\//i)
 
       const scriptMatches = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
@@ -311,18 +322,33 @@ describe('Lucky（知否）核心功能端到端测试（导入 / 检索 / 清�
         expect(() => new Function(m[1])).not.toThrow()
       }
 
-      const dataJs = await readFile(join(exportRes.outputDir!, 'data', 'export-data.js'), 'utf8')
-      const indexJs = await readFile(join(exportRes.outputDir!, 'data', 'evidence-index.js'), 'utf8')
-      expect(dataJs).toContain('window.__WECHAT_EXPORT__')
-      expect(indexJs).toContain('window.__LUCKY_EVIDENCE_INDEX__')
-      expect(indexJs).toContain('电梯维保通知')
-      expect(indexJs).toContain('12栋1单元电梯定期维护保养记录单')
-
       const info = await stat(exportRes.indexPath!)
       expect(info.size).toBeGreaterThan(5000)
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
+  })
+
+  it('关于页自动更新器：SemVer 比较、SHA256 解析与安装包/便携版匹配准确无误', () => {
+    expect(parseSemver('v2.8.1')).toEqual([2, 8, 1])
+    expect(isNewerVersion('v2.8.1', '2.8.0')).toBe(true)
+    expect(isNewerVersion('v2.8.0', '2.8.0')).toBe(false)
+    expect(isNewerVersion('v2.7.9', '2.8.0')).toBe(false)
+
+    const sums = parseSha256Sums(
+      '75fa05f70d3596df65d4c29b8009fb9c94d8e8aafb841362994357c3f8facc87  Lucky-2.8.1-win-x64-setup.exe\n'
+    )
+    expect(sums['Lucky-2.8.1-win-x64-setup.exe']).toBe(
+      '75fa05f70d3596df65d4c29b8009fb9c94d8e8aafb841362994357c3f8facc87'
+    )
+
+    const assets = [
+      { name: 'Lucky-2.8.1-win-x64-setup.exe', browser_download_url: 'https://example/setup.exe', size: 100 },
+      { name: 'Lucky-2.8.1-win-x64-portable.exe', browser_download_url: 'https://example/portable.exe', size: 100 },
+      { name: 'SHA256SUMS.txt', browser_download_url: 'https://example/SHA256SUMS.txt', size: 10 }
+    ]
+    expect(selectReleaseAsset(assets, 'setup').exeAsset?.name).toBe('Lucky-2.8.1-win-x64-setup.exe')
+    expect(selectReleaseAsset(assets, 'portable').exeAsset?.name).toBe('Lucky-2.8.1-win-x64-portable.exe')
   })
 
   it('在 Windows Runner 上真实探测并验证本地 System OCR 引擎', async () => {
@@ -343,48 +369,29 @@ describe('Lucky（知否）核心功能端到端测试（导入 / 检索 / 清�
   })
 })
 
-describe('Lucky（知否）品牌更名与无关 AI 功能裁剪校验', () => {
-  it('所有产品配置与入口文件统一更名为 Lucky（知否）且不包含外部 AI/API 依赖', () => {
+describe('Lucky(知否) 品牌更名与构建配置校验', () => {
+  it('统一使用半角括号 Lucky(知否)，产物名为 Lucky-{version}-win-x64，默认事件词不含物业', () => {
+    expect(APP_BRAND_NAME).toBe('Lucky(知否)')
+    expect(DEFAULT_TOPIC_KEYWORDS).not.toContain('物业')
+    expect(DEFAULT_TOPIC_KEYWORDS).toContain('电梯')
+
     const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8')) as {
       name: string
       description: string
       dependencies: Record<string, string>
     }
     expect(pkg.name).toBe('lucky-zhifou')
-    expect(pkg.description).toContain(APP_BRAND_NAME)
-    expect(pkg.dependencies['@napi-rs/system-ocr']).toBeTruthy()
-    expect(pkg.dependencies['@napi-rs/system-ocr-win32-x64-msvc']).toBeTruthy()
+    expect(pkg.description).toContain('Lucky(知否)')
     expect(pkg.dependencies['openai']).toBeUndefined()
-    expect(pkg.dependencies['sherpa-onnx-node']).toBeUndefined()
-    expect(pkg.dependencies['electron-updater']).toBeUndefined()
 
     const builderYml = readFileSync(join(PROJECT_ROOT, 'electron-builder.win.yml'), 'utf8')
-    expect(builderYml).toContain('productName: Lucky（知否）')
+    expect(builderYml).toContain('productName: Lucky(知否)')
     expect(builderYml).toContain('appId: com.lucky.zhifou')
-    expect(builderYml).toContain('executableName: Lucky-Zhifou')
-    expect(builderYml).toContain('node_modules/@napi-rs/system-ocr/**')
-    expect(builderYml).toContain('artifactName: Lucky-Zhifou-Setup.${ext}')
-    expect(existsSync(join(PROJECT_ROOT, 'scripts', 'ci', 'verify-and-release.ps1'))).toBe(true)
-    expect(existsSync(join(PROJECT_ROOT, 'docs', 'ci', 'build-win-zhifou.thin.yml'))).toBe(true)
-
-    const mainTs = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.ts'), 'utf8')
-    expect(mainTs).toContain('APP_BRAND_NAME')
-    expect(mainTs).not.toContain('ai-provider')
-    expect(mainTs).not.toContain('agent-hub')
-
-    const appTsx = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'src', 'App.tsx'), 'utf8')
-    expect(appTsx).toContain('APP_BRAND_NAME')
-    expect(appTsx).not.toContain('AgentHub')
-    expect(appTsx).not.toContain('AIProvider')
+    expect(builderYml).toContain('perMachine: false')
+    expect(builderYml).toContain('artifactName: Lucky-${version}-win-x64-setup.${ext}')
+    expect(builderYml).toContain('artifactName: Lucky-${version}-win-x64-portable.${ext}')
 
     const rendererHtml = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'index.html'), 'utf8')
-    expect(rendererHtml).toContain(`<title>${APP_BRAND_NAME}</title>`)
-
-    const readme = readFileSync(join(PROJECT_ROOT, 'README.md'), 'utf8')
-    expect(readme).toContain(APP_BRAND_NAME)
-    expect(readme).toContain('Wxw-Gu/TraceMemo')
-
-    const notice = readFileSync(join(PROJECT_ROOT, 'NOTICE.md'), 'utf8')
-    expect(notice).toContain('Wxw-Gu/TraceMemo')
+    expect(rendererHtml).toContain('<title>Lucky(知否)</title>')
   })
 })

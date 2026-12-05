@@ -1,8 +1,10 @@
 import type { Message } from './types'
 
-export const APP_BRAND_NAME = 'Lucky（知否）'
+export const APP_BRAND_NAME = 'Lucky(知否)'
 export const APP_SHORT_NAME = 'Lucky-Zhifou'
 export const APP_TAGLINE = '极简纯离线 Windows 微信证据整理与静态网页导出工具'
+export const GITHUB_REPO_OWNER = 'stallonefennec'
+export const GITHUB_REPO_NAME = 'TraceMemo'
 
 export const DEFAULT_EVIDENCE_CATEGORIES = [
   '电梯维保通知',
@@ -10,6 +12,27 @@ export const DEFAULT_EVIDENCE_CATEGORIES = [
   '电梯候选记录',
   '天台/楼顶候选记录',
   '其他候选记录'
+] as const
+
+export const DEFAULT_TOPIC_KEYWORDS = [
+  '电梯',
+  '维保',
+  '漏水',
+  '天台',
+  '停运',
+  '故障',
+  '维修'
+] as const
+
+export const DEFAULT_EXCLUDE_KEYWORDS = [
+  '文明养犬',
+  '文明停车',
+  '温馨提示',
+  '节日快乐',
+  '社区活动',
+  '便民服务',
+  '缴费通知',
+  '广告'
 ] as const
 
 export const ELEVATOR_SYNONYMS = [
@@ -26,8 +49,9 @@ export const ELEVATOR_SYNONYMS = [
   '轿厢',
   '年检',
   '检修',
-  '电梯灯',
-  '电梯口'
+  '维修',
+  '漏水',
+  '天台'
 ] as const
 
 export type HitReason =
@@ -54,6 +78,10 @@ export interface LuckyMediaItem {
   sizeBytes: number
   sha256: string
   duplicateOfMediaId?: string
+  dHash?: string
+  solidColorRatio?: number
+  suspectedPoster?: boolean
+  suspectedPosterReasons?: string[]
   ocrText: string
   ocrStatus: OcrStatus
   ocrEngine?: string
@@ -98,6 +126,7 @@ export interface LuckyDatasetSummary {
   imageCount: number
   existingImageCount: number
   duplicateImageCount: number
+  suspectedPosterCount: number
   ocrCompletedCount: number
   dateRange: { start: string; end: string }
   conversations: LuckyConversation[]
@@ -115,6 +144,8 @@ export interface LuckyWorkspaceState {
   relevanceMarks: Record<string, RelevanceMark>
   customMessageCategories: Record<string, string[]>
   customCategories: string[]
+  blockedSenders: string[]
+  unfilteredPosterMediaIds: string[]
   updatedAt: string
 }
 
@@ -122,6 +153,7 @@ export interface LuckySearchFilter {
   query: string
   enableSynonyms?: boolean
   customKeywords?: string[]
+  excludeKeywords?: string[]
   conversationId?: string
   sender?: string
   category?: string
@@ -130,10 +162,12 @@ export interface LuckySearchFilter {
   startDate?: string
   endDate?: string
   includeContext?: boolean
+  allowCrossSenderContext?: boolean
   contextWindowMessages?: number
   contextWindowMinutes?: number
   includeHidden?: boolean
   includeTrashed?: boolean
+  includeSuspectedPosters?: boolean
 }
 
 export interface LuckySearchHit {
@@ -206,12 +240,33 @@ export interface LuckyOcrCapability {
   message: string
 }
 
+export interface LuckyUpdateCheckResult {
+  status: 'up-to-date' | 'update-available' | 'error'
+  currentVersion: string
+  latestVersion?: string
+  releaseNotes?: string
+  releaseUrl?: string
+  downloadUrl?: string
+  sha256Url?: string
+  assetName?: string
+  installMode: 'setup' | 'portable'
+  error?: string
+}
+
+export interface LuckyUpdateProgress {
+  phase: 'downloading' | 'verifying' | 'installing' | 'error'
+  percent: number
+  message: string
+}
+
 export interface LuckyHtmlExportOptions {
   outputRoot?: string
   folderName?: string
   title?: string
   activeQuery?: string
   enableSynonyms?: boolean
+  excludeKeywords?: string[]
+  allowCrossSenderContext?: boolean
   excludeHidden?: boolean
   excludeTrashed?: boolean
 }
@@ -223,6 +278,7 @@ export interface LuckyHtmlExportResult {
   messageCount?: number
   exportedMediaCount?: number
   candidateCount?: number
+  suspectedPosterCount?: number
   error?: string
 }
 
@@ -234,6 +290,8 @@ export function createEmptyWorkspaceState(datasetId: string): LuckyWorkspaceStat
     relevanceMarks: {},
     customMessageCategories: {},
     customCategories: [],
+    blockedSenders: [],
+    unfilteredPosterMediaIds: [],
     updatedAt: new Date().toISOString()
   }
 }

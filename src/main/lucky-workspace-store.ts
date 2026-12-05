@@ -38,6 +38,10 @@ export class LuckyWorkspaceStore {
           this.states.set(id, {
             ...createEmptyWorkspaceState(id),
             ...state,
+            blockedSenders: Array.isArray(state.blockedSenders) ? state.blockedSenders : [],
+            unfilteredPosterMediaIds: Array.isArray(state.unfilteredPosterMediaIds)
+              ? state.unfilteredPosterMediaIds
+              : [],
             datasetId: id
           })
         }
@@ -104,6 +108,32 @@ export class LuckyWorkspaceStore {
         delete state.mediaTrashedAt[mediaId]
       }
     }
+    state.updatedAt = new Date().toISOString()
+    await this.persist()
+    return state
+  }
+
+  async toggleBlockedSender(datasetId: string, sender: string): Promise<LuckyWorkspaceState> {
+    const state = await this.getState(datasetId)
+    const trimmed = sender.trim()
+    if (!trimmed) return state
+    if (state.blockedSenders.includes(trimmed)) {
+      state.blockedSenders = state.blockedSenders.filter((s) => s !== trimmed)
+    } else {
+      state.blockedSenders = [...state.blockedSenders, trimmed]
+    }
+    state.updatedAt = new Date().toISOString()
+    await this.persist()
+    return state
+  }
+
+  async restorePosterMedia(datasetId: string, mediaIds: string[]): Promise<LuckyWorkspaceState> {
+    const state = await this.getState(datasetId)
+    const set = new Set(state.unfilteredPosterMediaIds || [])
+    for (const id of mediaIds) {
+      if (id) set.add(id)
+    }
+    state.unfilteredPosterMediaIds = Array.from(set)
     state.updatedAt = new Date().toISOString()
     await this.persist()
     return state
