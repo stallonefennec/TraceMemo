@@ -321,7 +321,7 @@ export async function importTraceMemoExport(
     const senderId = String(raw.senderId || raw.from || sender)
     senderSet.add(sender)
 
-    const stableId = String(raw.svrId || raw.localId || raw.msgSeq || `msg-${index}`)
+    const stableId = String(raw.serverId || raw.localId || raw.id || `msg-${index}`)
     const messageId = `${convId}:${stableId}:${index}`
     const quoteText = extractQuoteText(raw)
     const content = String(raw.content || '')
