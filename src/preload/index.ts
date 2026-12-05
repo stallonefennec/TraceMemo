@@ -24,7 +24,7 @@ const api = {
   getImageKeyConfig: () => ipcRenderer.invoke('image:getConfig'),
   saveImageKeyConfig: (request: SaveImageKeyRequest) =>
     ipcRenderer.invoke('image:saveConfig', request),
-  autoGetImageKey: (options?: { save?: boolean }) =>
+  autoGetImageKey: (options?: { save?: boolean; accountRoot?: string }) =>
     ipcRenderer.invoke('key:autoGetImageKey', options),
   onImageKeyStatus: (callback: (payload: { message: string }) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { message: string }): void => {

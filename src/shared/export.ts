@@ -15,6 +15,13 @@ export type ExportMessageKind =
 export type ExportNameMode = 'groupNickname' | 'remark' | 'wechatNickname'
 export type ExportContactType = 'group' | 'user'
 
+export interface ExportCleaningOptions {
+  enabled: boolean
+  topics: string[]
+  contextWindowSec?: number
+  onlyMatched?: boolean
+}
+
 export interface ExportTarget {
   userMd5: string
   name: string
@@ -39,12 +46,12 @@ export interface ExportRequest {
   includeMedia: boolean
   includeVoiceTranscripts?: boolean
   preferOriginal?: boolean
-  /** Mac 具备微信发送 能力时，在导出期间主动调用微信原生下载取回原图与原视频并替换。 */
   downloadOriginalMedia?: boolean
   fallbackThumbnail?: boolean
   keepMissing?: boolean
   includeAvatars?: boolean
   zip?: boolean
+  cleaning?: ExportCleaningOptions
 }
 
 export interface ExportJobProgress {
@@ -91,6 +98,7 @@ export interface ExportResult {
   messageCount?: number
   error?: string
 }
+
 export type ExportRendererApi = {
   startExport: (request: ExportRequest) => Promise<ExportResult>
   cancelExport: (jobId: string) => Promise<{ success: boolean }>

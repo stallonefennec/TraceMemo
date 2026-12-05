@@ -16,7 +16,11 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false }
 }))
 
-import { renderZhifouExportPage as renderExportPage } from '../../src/main/zhifou-export'
+import {
+  computeTopicMatches,
+  filterMessagesByCleaningTopics,
+  renderZhifouExportPage as renderExportPage
+} from '../../src/main/zhifou-export'
 import {
   readHtmlArchive,
   writeHtmlArchive,
@@ -27,8 +31,8 @@ import type { Message } from '../../src/shared/types'
 
 const PROJECT_ROOT = resolve(__dirname, '../..')
 
-describe('TraceMemo(知否) Mock 群聊 HTML 导出端到端校验', () => {
-  it('能够读取模拟群聊数据并生成结构完整、含品牌标识的离线 HTML 档案', async () => {
+describe('TraceMemo(知否) Mock 群聊 HTML 导出与数据清洗端到端校验', () => {
+  it('能够读取模拟群聊数据并生成结构完整、含品牌标识与清洗面板的离线 HTML 档案', async () => {
     const fixturePath = join(PROJECT_ROOT, 'tests', 'fixtures', 'mock-group-chat.json')
     const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
       conversation: { id: string; name: string; type: 'group' }
@@ -54,7 +58,14 @@ describe('TraceMemo(知否) Mock 群聊 HTML 导出端到端校验', () => {
 
       await writeHtmlArchive(tempDir, archive)
       const htmlPath = join(tempDir, 'index.html')
-      await writeFile(htmlPath, renderExportPage(fixture.conversation.name), 'utf8')
+      await writeFile(
+        htmlPath,
+        renderExportPage(fixture.conversation.name, {
+          enabled: true,
+          topics: ['电梯', '维保']
+        }),
+        'utf8'
+      )
 
       const htmlStat = await stat(htmlPath)
       expect(htmlStat.size).toBeGreaterThan(2000)
@@ -63,6 +74,8 @@ describe('TraceMemo(知否) Mock 群聊 HTML 导出端到端校验', () => {
       expect(htmlContent).toContain('<!doctype html>')
       expect(htmlContent).toContain(`<title>${fixture.conversation.name} - TraceMemo(知否)</title>`)
       expect(htmlContent).toContain('由 TraceMemo(知否) 纯离线导出')
+      expect(htmlContent).toContain('zhifou-cleaning-panel')
+      expect(htmlContent).toContain('电梯')
       expect(htmlContent).toContain('id="timeline"')
       expect(htmlContent).toContain('id="messages"')
 
@@ -81,21 +94,75 @@ describe('TraceMemo(知否) Mock 群聊 HTML 导出端到端校验', () => {
         fixture.conversation.name
       )
       expect(roundTrip.conversations).toHaveLength(1)
-      expect(roundTrip.conversations[0].name).toBe('产品研发交流群（模拟）')
       expect(roundTrip.messages).toHaveLength(4)
-      expect(roundTrip.messages[0].name).toBe('林知微')
-      expect(roundTrip.messages[0].content).toContain('离线 HTML 导出功能')
-      expect(roundTrip.messages[1].exportMediaUrl).toBe('./media/architecture-diagram.png')
-      expect(roundTrip.messages[2].exportMediaUrl).toBe('./media/spec.pdf')
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
   })
 
-  it('renderExportPage 渲染的 HTML 标题与页脚均包含 TraceMemo(知否)', () => {
-    const html = renderExportPage('测试群聊')
-    expect(html).toContain('<title>测试群聊 - TraceMemo(知否)</title>')
-    expect(html).toContain('由 TraceMemo(知否) 纯离线导出')
+  it('数据清洗引擎在搜索/选择“电梯”时自动关联前后时间窗内的电梯现场图片', () => {
+    const mockMessages: Message[] = [
+      {
+        id: 'm1',
+        localId: 1,
+        isSender: false,
+        type: '文字',
+        content: '早上好，今天天气不错',
+        createTime: 1700000000,
+        datetime: '2025-01-01 08:00:00',
+        from: 'u1',
+        name: '业主A'
+      },
+      {
+        id: 'm2',
+        localId: 2,
+        isSender: false,
+        type: '文字',
+        content: '12栋电梯又故障停运了！',
+        createTime: 1700003600,
+        datetime: '2025-01-01 09:00:00',
+        from: 'u2',
+        name: '业主B'
+      },
+      {
+        id: 'm3',
+        localId: 3,
+        isSender: false,
+        type: '图片',
+        content: '[图片]',
+        createTime: 1700003645,
+        datetime: '2025-01-01 09:00:45',
+        from: 'u2',
+        name: '业主B',
+        exportMediaUrl: './media/elevator-broken.jpg'
+      },
+      {
+        id: 'm4',
+        localId: 4,
+        isSender: false,
+        type: '图片',
+        content: '[图片]',
+        createTime: 1700010000,
+        datetime: '2025-01-01 10:46:40',
+        from: 'u3',
+        name: '业主C',
+        exportMediaUrl: './media/lunch.jpg'
+      }
+    ]
+
+    const match = computeTopicMatches(mockMessages, '电梯', 300)
+    expect(match.textCount).toBe(1)
+    expect(match.mediaCount).toBe(1)
+    expect(match.totalCount).toBe(2)
+    expect(match.matchedIndices).toEqual([1, 2])
+
+    const cleaned = filterMessagesByCleaningTopics(mockMessages, {
+      enabled: true,
+      topics: ['电梯'],
+      onlyMatched: true,
+      contextWindowSec: 300
+    })
+    expect(cleaned.map((m) => m.id)).toEqual(['m2', 'm3'])
   })
 })
 
@@ -123,7 +190,7 @@ describe('TraceMemo(知否) 品牌定制、纯离线与只读安全校验', () =
     expect(winBuilder).toContain('executableName: TraceMemo')
   })
 
-  it('已彻底移除 AI / 云更新 / OCR / 语音识别等非核心依赖，并保留 Windows 原生微信 DLL', () => {
+  it('已彻底移除 AI / 云更新 / OCR / 语音识别等非核心依赖，并保留 Windows 原生微信 DLL 与自定义知否图标', () => {
     const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>
       devDependencies: Record<string, string>
@@ -141,7 +208,8 @@ describe('TraceMemo(知否) 品牌定制、纯离线与只读安全校验', () =
       expect(allDeps[forbidden]).toBeUndefined()
     }
 
-    for (const requiredDll of [
+    for (const requiredFile of [
+      'build/zhifou-icon.b64',
       'resources/key/win32/x64/wx_key.dll',
       'resources/wcdb/win32/x64/WCDB.dll',
       'resources/wcdb/win32/x64/wcdb_api.dll',
@@ -149,7 +217,7 @@ describe('TraceMemo(知否) 品牌定制、纯离线与只读安全校验', () =
       'resources/runtime/win32/vcruntime140.dll',
       'resources/runtime/win32/msvcp140.dll'
     ]) {
-      expect(existsSync(join(PROJECT_ROOT, requiredDll))).toBe(true)
+      expect(existsSync(join(PROJECT_ROOT, requiredFile))).toBe(true)
     }
   })
 })

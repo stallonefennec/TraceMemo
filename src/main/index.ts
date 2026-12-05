@@ -187,25 +187,28 @@ function registerIpcHandlers(): void {
     imageKeyConfigService.save(request)
   )
 
-  ipcMain.handle('key:autoGetImageKey', async (event, options?: { save?: boolean }) => {
+  ipcMain.handle('key:autoGetImageKey', async (event, options?: { save?: boolean; accountRoot?: string }) => {
     if (process.platform !== 'win32') {
       return { success: false, error: '自动提取图片密钥仅支持 Windows 平台' }
     }
     const onStatus = (message: string): void => {
       if (!event.sender.isDestroyed()) event.sender.send('key:imageKeyStatus', { message })
     }
-    const result = await keyServiceWin.autoGetImageKey(loadSettings().dbRoot || '', onStatus)
+    const activeRoot = String(
+      options?.accountRoot || chat.getCurrentAccountRoot() || loadSettings().dbRoot || ''
+    ).trim()
+    const result = await keyServiceWin.autoGetImageKey(activeRoot, onStatus)
     if (!result.success || result.xorKey === undefined || !result.aesKey) {
       return result
     }
     if (options?.save !== false) {
       imageKeyConfigService.save({
-        resourceRoot: loadSettings().dbRoot || '',
+        resourceRoot: activeRoot,
         xorKey: `0x${result.xorKey.toString(16).padStart(2, '0')}`,
         aesKey: result.aesKey
       })
     }
-    return result
+    return { ...result, configured: true }
   })
 
   ipcMain.handle('db:init', async (_, key: string, accountRoot?: string) => {

@@ -38,6 +38,7 @@ export interface ZhifouApi {
   saveImageKeyConfig: (request: SaveImageKeyRequest) => Promise<{ success: boolean; error?: string }>
   autoGetImageKey: (options?: {
     save?: boolean
+    accountRoot?: string
   }) => Promise<{ success: boolean; xorKey?: number; aesKey?: string; error?: string }>
   onImageKeyStatus: (callback: (payload: { message: string }) => void) => () => void
   initDb: (
