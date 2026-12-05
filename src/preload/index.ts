@@ -55,6 +55,5 @@ if (process.contextIsolated) {
     console.error('[Preload] Failed to expose Lucky API:', error)
   }
 } else {
-  // @ts-expect-error fallback when contextIsolation is disabled
-  window.api = api
+  ;(window as unknown as { api: LuckyApi }).api = api
 }
