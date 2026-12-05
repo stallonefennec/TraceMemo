@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Lucky（知否）统一 Windows x64 构建、校验与发布脚本。
+  Lucky(知否) 统一 Windows x64 构建、校验与发布脚本。
   同时支持：
     1) GitHub Actions windows-latest Runner
     2) 本机 Windows 11 GitHub Self-Hosted Runner（0 额度消耗）
@@ -24,7 +24,8 @@ Push-Location $repoRoot
 
 try {
   $pkg = Get-Content 'package.json' -Raw | ConvertFrom-Json
-  Write-Host "=== Lucky（知否）Windows x64 构建流水线 (v$($pkg.version)) ===" -ForegroundColor Cyan
+  $version = [string]$pkg.version
+  Write-Host "=== Lucky(知否) Windows x64 构建流水线 (v$version) ===" -ForegroundColor Cyan
 
   if (-not $SkipInstall) {
     Write-Host '[1/6] 安装依赖 (pnpm install --no-frozen-lockfile)...'
@@ -36,7 +37,7 @@ try {
   pnpm run typecheck
   if ($LASTEXITCODE -ne 0) { throw "typecheck failed with exit code $LASTEXITCODE" }
 
-  Write-Host '[3/6] 运行单元测试、OCR 与静态 HTML 导出测试...'
+  Write-Host '[3/6] 运行单元测试、OCR、三层清洗与更新模块测试...'
   pnpm run test:unit
   if ($LASTEXITCODE -ne 0) { throw "test:unit failed with exit code $LASTEXITCODE" }
 
@@ -52,10 +53,9 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "electron-builder failed with exit code $LASTEXITCODE" }
 
   Write-Host '[6/6] 校验成品安装包并生成 SHA256SUMS.txt...'
-  $expected = @(
-    'Lucky-Zhifou-Setup.exe',
-    'Lucky-Zhifou-Portable.exe'
-  )
+  $setupName = "Lucky-$version-win-x64-setup.exe"
+  $portableName = "Lucky-$version-win-x64-portable.exe"
+  $expected = @($setupName, $portableName)
   $sumLines = @()
   foreach ($name in $expected) {
     $filePath = Join-Path 'dist' $name
@@ -75,38 +75,46 @@ try {
   $sumsPath = Join-Path 'dist' 'SHA256SUMS.txt'
   $sumLines | Out-File -FilePath $sumsPath -Encoding utf8
 
+  Copy-Item -LiteralPath (Join-Path 'dist' $setupName) -Destination (Join-Path 'dist' 'Lucky-Zhifou-Setup.exe') -Force
+  Copy-Item -LiteralPath (Join-Path 'dist' $portableName) -Destination (Join-Path 'dist' 'Lucky-Zhifou-Portable.exe') -Force
+
   $shouldPublish = $PublishRelease -or (-not $LocalOnly -and $env:GITHUB_ACTIONS -eq 'true')
   if ($shouldPublish) {
     $sha = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { (git rev-parse HEAD).Trim() }
     $shortSha = $sha.Substring(0, [Math]::Min(7, $sha.Length))
-    $runNum = if ($env:GITHUB_RUN_NUMBER) { "r$($env:GITHUB_RUN_NUMBER)" } else { (Get-Date -Format 'yyyyMMddHHmm') }
     $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { 'local' }
-    $tag = "lucky-v$($pkg.version)-$shortSha-$runNum"
-    $sums = Get-Content $sumsPath -Raw
+    $runnerName = if ($env:RUNNER_NAME) { $env:RUNNER_NAME } else { $env:COMPUTERNAME }
 
-    $notes = @(
-      "## Lucky（知否）Windows x64 离线安装包 (v$($pkg.version))",
+    $tag = "v$version"
+    $existingRelease = gh release view $tag 2>$null
+    if ($LASTEXITCODE -eq 0 -and $existingRelease) {
+      $tag = "v$version-$shortSha"
+    }
+
+    $sums = Get-Content $sumsPath -Raw
+    $notesLines = @(
+      "## Lucky(知否) Windows x64 离线安装包 (v$version)",
       '',
-      '- 纯离线运行、零外部 AI API、零账号登录、不上传用户数据。',
-      '- 支持只读导入 TraceMemo 导出目录/JSON、Windows 本地 OCR、电梯关键词与上下文关联检索、无损图片清洗及独立静态 HTML 证据网页导出。',
-      "- 构建环境：$(if ($env:RUNNER_NAME) { $env:RUNNER_NAME } else { $env:COMPUTERNAME }) (Windows x64)",
-      "- Commit：`$sha` | Run ID：`$runId`",
+      '- 品牌全面更名为 Lucky(知否)，新增「关于」页无感版本检测与 SHA256 校验一键覆盖更新。',
+      '- 新增无关图片三层清洗：具体事件词 + 可编辑排除词、同发送人 ±2 分钟强关联（跨人可选）、dHash 同模板宣传图与高纯色平面海报自动归入核对区。',
+      '- 离线静态 HTML 报告默认聚焦强关联实拍图，支持单图一键隐藏与屏蔽发送人图片。',
+      ('- 构建环境：{0} (Windows x64)' -f $runnerName),
+      ('- Commit: {0} | Run ID: {1}' -f $sha, $runId),
       '',
       '### SHA256 校验清单',
       '```',
       $sums.Trim(),
       '```'
-    ) -join "`n"
-
+    )
     $notesFile = Join-Path 'dist' 'RELEASE_NOTES.md'
-    $notes | Out-File -FilePath $notesFile -Encoding utf8
+    ($notesLines -join "`n") | Out-File -FilePath $notesFile -Encoding utf8
 
-    $setupExe = Join-Path 'dist' 'Lucky-Zhifou-Setup.exe'
-    $portableExe = Join-Path 'dist' 'Lucky-Zhifou-Portable.exe'
+    $setupExe = Join-Path 'dist' $setupName
+    $portableExe = Join-Path 'dist' $portableName
 
     Write-Host "正在发布 GitHub Release: $tag ..." -ForegroundColor Cyan
     gh release create $tag $setupExe $portableExe $sumsPath `
-      --title "Lucky（知否） v$($pkg.version) ($shortSha)" `
+      --title "Lucky(知否) v$version" `
       --notes-file $notesFile
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
   } else {

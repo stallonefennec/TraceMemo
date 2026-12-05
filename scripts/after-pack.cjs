@@ -40,7 +40,7 @@ function runPackagedExecutableSmokeTest(appOutDir) {
     }
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
     if (
-      report.brand !== 'Lucky（知否）' ||
+      report.brand !== 'Lucky(知否)' ||
       report.importedMessages !== 3 ||
       report.elevatorDirectHits < 2 ||
       !report.exportSuccess ||
@@ -71,5 +71,5 @@ module.exports = async function afterPack(context) {
   if (process.platform === 'win32') {
     runPackagedExecutableSmokeTest(context.appOutDir)
   }
-  console.log('[after-pack] Lucky（知否） Windows x64 runtime & executable smoke test passed.')
+  console.log('[after-pack] Lucky(知否) Windows x64 runtime & executable smoke test passed.')
 }
