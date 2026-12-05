@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - zhifou-lite
-      - main
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +19,13 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
     steps:
+      - name: Guard against accidental run on main branch
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          Write-Error "Please select branch 'zhifou-lite' when running this workflow manually."
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -53,20 +57,28 @@ jobs:
           pnpm exec electron-vite build
           pnpm exec electron-builder --config electron-builder.win.yml --win --x64 --publish never
 
-      - name: Verify packaged artifacts & generate SHA256SUMS
+      - name: Verify both EXE artifacts & generate SHA256SUMS
         shell: pwsh
         run: |
-          $files = Get-ChildItem -Path dist -Filter "TraceMemo-Zhifou-*.exe"
-          if (-not $files -or $files.Count -lt 1) {
-            throw "No packaged TraceMemo-Zhifou-*.exe found in dist/"
-          }
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $expected = @(
+            "TraceMemo-Zhifou-$($pkg.version)-win-x64-setup.exe",
+            "TraceMemo-Zhifou-$($pkg.version)-win-x64-portable.exe"
+          )
           $lines = @()
-          foreach ($f in $files) {
+          foreach ($name in $expected) {
+            $path = Join-Path "dist" $name
+            if (-not (Test-Path $path)) {
+              throw "Missing required packaged executable: $path"
+            }
+            $f = Get-Item $path
+            if ($f.Length -lt 10485760) {
+              throw "Packaged executable is unexpectedly small ($($f.Length) bytes): $path"
+            }
             $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLower()
             $sizeMB = [math]::Round($f.Length / 1MB, 2)
-            $line = "$hash  $($f.Name)"
-            $lines += $line
-            Write-Host "Artifact: $($f.Name) | Size: ${sizeMB} MB ($($f.Length) bytes) | SHA256: $hash"
+            $lines += "$hash  $($f.Name)"
+            Write-Host "Verified: $($f.Name) | Size: ${sizeMB} MB ($($f.Length) bytes) | SHA256: $hash"
           }
           $lines | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding utf8
 
@@ -80,28 +92,31 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Create GitHub Release with installer & SHA256
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+      - name: Create GitHub Release with both EXEs & SHA256
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
-          $tag = "zhifou-v$($pkg.version)-$shortSha"
+          $tag = "zhifou-v$($pkg.version)-$shortSha-r$($env:GITHUB_RUN_NUMBER)"
           $sums = Get-Content "dist/SHA256SUMS.txt" -Raw
-          $notes = @"
-          ## TraceMemo(知否) Windows 离线安装包 (v$($pkg.version))
-
-          - 纯离线、严格只读、零 API 费用，仅保留微信群聊导入与静态 HTML 导出核心链路。
-          - 已在 GitHub Actions `windows-latest` 环境完成 TypeScript 检查、Mock 群聊 HTML 导出测试、品牌标识校验与 NSIS/便携版打包。
-
-          ### SHA256 校验值
-          ``````
-          $sums
-          ``````
-          "@
+          $notes = @(
+            "## TraceMemo(知否) Windows x64 离线交付包 (v$($pkg.version))",
+            "",
+            "- 纯离线、严格只读、零 API 费用，仅保留微信群聊导入与静态 HTML 导出核心链路。",
+            "- 构建环境：GitHub Actions `windows-latest` (x64)",
+            "- 分支：`zhifou-lite` | Commit：`$env:GITHUB_SHA` | Run ID：`$env:GITHUB_RUN_ID`",
+            "",
+            "### 校验清单（SHA256）",
+            '```',
+            $sums.Trim(),
+            '```'
+          ) -join "`n"
           $notesFile = "dist/RELEASE_NOTES.md"
           $notes | Out-File -FilePath $notesFile -Encoding utf8
-          $assets = Get-ChildItem -Path dist -Include "TraceMemo-Zhifou-*.exe","SHA256SUMS.txt" -Recurse | ForEach-Object { $_.FullName }
-          gh release create $tag $assets --title "TraceMemo(知否) v$($pkg.version) ($shortSha)" --notes-file $notesFile
+          $setupExe = "dist/TraceMemo-Zhifou-$($pkg.version)-win-x64-setup.exe"
+          $portableExe = "dist/TraceMemo-Zhifou-$($pkg.version)-win-x64-portable.exe"
+          gh release create $tag $setupExe $portableExe "dist/SHA256SUMS.txt" `
+            --title "TraceMemo(知否) v$($pkg.version) ($shortSha)" `
+            --notes-file $notesFile
