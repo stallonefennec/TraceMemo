@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { classifyMessageEvidence } from '../shared/lucky-search'
-import { analyzeImageFileWithElectron, detectSuspectedPosters } from './lucky-image-filter'
+import { classifyMessageEvidence, isBoilerplateNotice } from '../shared/lucky-search'
+import { hammingDistanceHex64, inspectImageFileNoise } from './lucky-image-noise'
 import type {
   LuckyConversation,
   LuckyDataset,
@@ -287,12 +287,13 @@ export async function importTraceMemoExport(
   const firstMediaBySha256 = new Map<string, string>()
   const senderSet = new Set<string>()
   const messages: LuckyMessage[] = []
-  const allMediaItems: LuckyMediaItem[] = []
 
   let imageCount = 0
   let existingImageCount = 0
   let duplicateImageCount = 0
+  let likelyPosterImageCount = 0
   let ocrCompletedCount = 0
+  const seenImageDHashes: Array<{ mediaId: string; dHash: string }> = []
   let minDate = ''
   let maxDate = ''
 
@@ -380,12 +381,44 @@ export async function importTraceMemoExport(
               ? 'done'
               : 'pending'
 
-      const metrics = kind === 'image' && exists ? analyzeImageFileWithElectron(absolutePath) : null
+      let dHash: string | undefined
+      let solidBgRatio: number | undefined
+      let isLikelyPoster = false
+      let posterReason: string | undefined
 
       if (kind === 'image') {
         imageCount += 1
-        if (exists) existingImageCount += 1
+        if (exists) {
+          existingImageCount += 1
+          const noise = await inspectImageFileNoise(absolutePath)
+          dHash = noise.dHash
+          solidBgRatio = noise.solidBgRatio
+        }
         if (ocrStatus === 'done' || ocrStatus === 'empty') ocrCompletedCount += 1
+
+        if (isBoilerplateNotice(content) || isBoilerplateNotice(ocrText)) {
+          isLikelyPoster = true
+          posterReason = '疑似宣传海报（文案/OCR命中）'
+        } else if (duplicateOfMediaId) {
+          isLikelyPoster = true
+          posterReason = '疑似重复宣传模板图'
+        } else if (dHash) {
+          const similar = seenImageDHashes.find((item) => hammingDistanceHex64(item.dHash, dHash!) <= 6)
+          if (similar) {
+            isLikelyPoster = true
+            posterReason = '疑似同模板宣传海报'
+          }
+          seenImageDHashes.push({ mediaId, dHash })
+        }
+
+        if (!isLikelyPoster && typeof solidBgRatio === 'number' && solidBgRatio >= 0.45) {
+          isLikelyPoster = true
+          posterReason = `疑似纯色平面宣传海报（纯色占比 ${Math.round(solidBgRatio * 100)}%）`
+        }
+
+        if (isLikelyPoster) {
+          likelyPosterImageCount += 1
+        }
       }
 
       media = {
@@ -400,14 +433,15 @@ export async function importTraceMemoExport(
         sizeBytes,
         sha256,
         duplicateOfMediaId,
-        dHash: metrics?.dHash,
-        solidColorRatio: metrics?.solidColorRatio,
+        dHash,
+        solidBgRatio,
+        isLikelyPoster,
+        posterReason,
         ocrText,
         ocrStatus,
         ocrEngine: cachedOcr?.engine,
         ocrLanguage: cachedOcr?.language
       }
-      allMediaItems.push(media)
     }
 
     const autoCategories = classifyMessageEvidence({ content, quoteText, media })
@@ -431,8 +465,6 @@ export async function importTraceMemoExport(
     })
   }
 
-  const suspectedPosterCount = detectSuspectedPosters(allMediaItems)
-
   const datasetId = createHash('sha1')
     .update(`${resolve(inputPath)}::${messages.length}::${archiveName}`)
     .digest('hex')
@@ -449,7 +481,7 @@ export async function importTraceMemoExport(
     imageCount,
     existingImageCount,
     duplicateImageCount,
-    suspectedPosterCount,
+    likelyPosterImageCount,
     ocrCompletedCount,
     dateRange: { start: minDate, end: maxDate },
     conversations: Array.from(convMap.values()),

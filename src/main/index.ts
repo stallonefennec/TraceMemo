@@ -8,7 +8,7 @@ import { importTraceMemoExport } from './lucky-importer'
 import { luckyOcrManager } from './lucky-ocr'
 import { luckyWorkspaceStore } from './lucky-workspace-store'
 import { exportLuckyStaticHtml } from './lucky-html-export'
-import { checkForGithubUpdate, downloadAndInstallUpdate } from './lucky-updater'
+import { checkForLuckyUpdate, downloadAndInstallLuckyUpdate } from './lucky-updater'
 import { systemOcrService } from './services/system-ocr-service'
 import {
   APP_BRAND_NAME,
@@ -17,7 +17,7 @@ import {
   type LuckyDatasetSummary,
   type LuckyHtmlExportOptions,
   type LuckySearchFilter,
-  type LuckyUpdateCheckResult,
+  type LuckyUpdateInfo,
   type MediaReviewStatus,
   type RelevanceMark
 } from '../shared/lucky-evidence'
@@ -51,7 +51,7 @@ function summarizeDataset(dataset: LuckyDataset): LuckyDatasetSummary {
     imageCount: dataset.imageCount,
     existingImageCount: dataset.existingImageCount,
     duplicateImageCount: dataset.duplicateImageCount,
-    suspectedPosterCount: dataset.suspectedPosterCount,
+    likelyPosterImageCount: dataset.likelyPosterImageCount || 0,
     ocrCompletedCount: dataset.ocrCompletedCount,
     dateRange: dataset.dateRange,
     conversations: dataset.conversations,
@@ -117,22 +117,10 @@ function registerIpcHandlers(): void {
     upstreamAttribution: '基于开源项目 Wxw-Gu/TraceMemo 二次开发并深度裁剪'
   }))
 
-  ipcMain.handle('lucky:checkUpdate', async () => {
-    return checkForGithubUpdate()
-  })
-
-  ipcMain.handle('lucky:installUpdate', async (event, update: LuckyUpdateCheckResult) => {
-    return downloadAndInstallUpdate(update, (progress) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('lucky:update-progress', progress)
-      }
-    })
-  })
-
   ipcMain.handle('lucky:selectImportDirectory', async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender) || mainWindow
     const options: Electron.OpenDialogOptions = {
-      title: '选择 TraceMemo 导出目录（含 data/export-data.js 或 JSON 与媒体文件）',
+      title: '选择微信聊天导出目录（含 data/export-data.js 或 JSON 与媒体文件）',
       properties: ['openDirectory']
     }
     const result = owner
@@ -145,10 +133,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle('lucky:selectImportJson', async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender) || mainWindow
     const options: Electron.OpenDialogOptions = {
-      title: '选择 TraceMemo 导出的 JSON 或 export-data.js 文件',
+      title: '选择微信聊天导出的 JSON 或 export-data.js 文件',
       properties: ['openFile'],
       filters: [
-        { name: '聊天导出文件', extensions: ['json', 'js'] },
+        { name: '微信聊天导出文件', extensions: ['json', 'js'] },
         { name: '所有文件', extensions: ['*'] }
       ]
     }
@@ -196,7 +184,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('lucky:runOcr', async (event) => {
     if (!activeDataset) {
-      return { success: false, error: '请先导入聊天数据' }
+      return { success: false, error: '请先导入聊天导出数据' }
     }
     const progress = await luckyOcrManager.runBatchOcr(activeDataset, (p) => {
       if (!event.sender.isDestroyed()) {
@@ -284,18 +272,6 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle('lucky:toggleBlockedSender', async (_, sender: string) => {
-    if (!activeDataset) return { success: false, error: '尚未导入数据' }
-    const state = await luckyWorkspaceStore.toggleBlockedSender(activeDataset.datasetId, sender)
-    return { success: true, state }
-  })
-
-  ipcMain.handle('lucky:restorePosterMedia', async (_, mediaIds: string[]) => {
-    if (!activeDataset) return { success: false, error: '尚未导入数据' }
-    const state = await luckyWorkspaceStore.restorePosterMedia(activeDataset.datasetId, mediaIds)
-    return { success: true, state }
-  })
-
   ipcMain.handle(
     'lucky:markRelevance',
     async (_, payload: { messageIds: string[]; mark: RelevanceMark }) => {
@@ -370,6 +346,21 @@ function registerIpcHandlers(): void {
     const state = await luckyWorkspaceStore.getState(activeDataset.datasetId)
     return exportLuckyStaticHtml(activeDataset, state, options || {})
   })
+  ipcMain.handle('lucky:checkUpdate', async () => {
+    return checkForLuckyUpdate(app.getVersion())
+  })
+
+  ipcMain.handle('lucky:installUpdate', async (event, updateInfo: LuckyUpdateInfo) => {
+    return downloadAndInstallLuckyUpdate(
+      updateInfo,
+      (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('lucky:update-progress', progress)
+        }
+      },
+      () => app.quit()
+    )
+  })
 }
 
 async function runPackagedSmokeTest(): Promise<number> {
@@ -395,8 +386,8 @@ async function runPackagedSmokeTest(): Promise<number> {
         },
         {
           localId: 2,
-          createTime: 1733300060,
-          datetime: '2024-12-04 09:01:00',
+          createTime: 1733300120,
+          datetime: '2024-12-04 09:02:00',
           type: 'text',
           name: '业主甲',
           isSender: false,
