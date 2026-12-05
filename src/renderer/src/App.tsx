@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import type { AppInfo, GroupChatItem } from '../../preload/index.d'
 import type { WechatAccountCandidate } from '../../shared/database-key'
 import type { ExportJobProgress, ExportMessageKind } from '../../shared/export'
+import { ZHIFOU_LOGO_DATA_URL } from './assets/zhifou-logo'
 
 const APP_BRAND_NAME = 'TraceMemo(知否)'
 
@@ -29,6 +30,43 @@ const PHASE_LABELS: Record<ExportJobProgress['phase'], string> = {
   failed: '导出失败'
 }
 
+type DatePreset = 'all' | '7d' | '30d' | '90d' | 'custom'
+
+function parseTopicsInput(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\s,，、;；\n]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  )
+}
+
+function computeTimeRange(
+  preset: DatePreset,
+  customStart: string,
+  customEnd: string
+): { startTime?: number; endTime?: number } {
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (preset === '7d') return { startTime: nowSec - 7 * 86400, endTime: nowSec }
+  if (preset === '30d') return { startTime: nowSec - 30 * 86400, endTime: nowSec }
+  if (preset === '90d') return { startTime: nowSec - 90 * 86400, endTime: nowSec }
+  if (preset === 'custom') {
+    const startTime = customStart
+      ? Math.floor(new Date(`${customStart}T00:00:00`).getTime() / 1000)
+      : undefined
+    const endTime = customEnd
+      ? Math.floor(new Date(`${customEnd}T23:59:59`).getTime() / 1000)
+      : undefined
+    return {
+      startTime: Number.isFinite(startTime) ? startTime : undefined,
+      endTime: Number.isFinite(endTime) ? endTime : undefined
+    }
+  }
+  return {}
+}
+
 export default function App(): React.JSX.Element {
   const [appInfo, setAppInfo] = useState<AppInfo>({
     name: APP_BRAND_NAME,
@@ -42,7 +80,6 @@ export default function App(): React.JSX.Element {
   const [step, setStep] = useState<'connect' | 'export'>('connect')
   const [showAbout, setShowAbout] = useState(false)
 
-  // Step 1: Import & Read-Only Connection
   const [scanPath, setScanPath] = useState('')
   const [accounts, setAccounts] = useState<WechatAccountCandidate[]>([])
   const [selectedAccountRoot, setSelectedAccountRoot] = useState('')
@@ -51,24 +88,39 @@ export default function App(): React.JSX.Element {
   const [errorMessage, setErrorMessage] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
 
-  // Optional Image Key
   const [imageXorKey, setImageXorKey] = useState('')
   const [imageAesKey, setImageAesKey] = useState('')
+  const [imageKeyConfigured, setImageKeyConfigured] = useState(false)
 
-  // Step 2: Group Selection & HTML Export
   const [groups, setGroups] = useState<GroupChatItem[]>([])
   const [groupQuery, setGroupQuery] = useState('')
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
   const [outputDirectory, setOutputDirectory] = useState('')
   const [outputName, setOutputName] = useState('微信群聊归档')
+  const [datePreset, setDatePreset] = useState<DatePreset>('all')
+  const [customStartDate, setCustomStartDate] = useState('')
+  const [customEndDate, setCustomEndDate] = useState('')
   const [selectedKinds, setSelectedKinds] = useState<ExportMessageKind[]>(
     DEFAULT_KINDS.map((item) => item.id)
   )
   const [includeMedia, setIncludeMedia] = useState(true)
   const [zipOutput, setZipOutput] = useState(false)
+
+  const [cleaningEnabled, setCleaningEnabled] = useState(true)
+  const [cleaningTopicsInput, setCleaningTopicsInput] = useState('电梯, 维保, 漏水, 天台, 物业')
+  const [cleaningOnlyMatched, setCleaningOnlyMatched] = useState(false)
+
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
   const [exportProgress, setExportProgress] = useState<ExportJobProgress | null>(null)
   const [lastExportPath, setLastExportPath] = useState('')
+
+  async function refreshImageKeyStatus(): Promise<void> {
+    if (!window.api) return
+    const cfg = await window.api.getImageKeyConfig()
+    if (cfg.xorKey) setImageXorKey(cfg.xorKey)
+    if (cfg.aesKey) setImageAesKey(cfg.aesKey)
+    setImageKeyConfigured(Boolean(cfg.configured || (cfg.xorKey && cfg.aesKey)))
+  }
 
   useEffect(() => {
     document.title = APP_BRAND_NAME
@@ -78,10 +130,7 @@ export default function App(): React.JSX.Element {
       setAppInfo(info)
     })
 
-    void window.api.getImageKeyConfig().then((cfg) => {
-      if (cfg.xorKey) setImageXorKey(cfg.xorKey)
-      if (cfg.aesKey) setImageAesKey(cfg.aesKey)
-    })
+    void refreshImageKeyStatus()
 
     void window.api.getDefaultRoots().then(async ({ savedRoot, roots }) => {
       const initial = savedRoot || roots[0] || ''
@@ -209,7 +258,8 @@ export default function App(): React.JSX.Element {
       aesKey: imageAesKey.trim()
     })
     if (res.success) {
-      setStatusMessage('图片解密密钥已保存（离线生效）')
+      setImageKeyConfigured(true)
+      setStatusMessage('图片解密密钥已保存（离线导出图片已就绪）')
       setErrorMessage('')
     } else {
       setErrorMessage(res.error || '保存图片密钥失败')
@@ -220,17 +270,24 @@ export default function App(): React.JSX.Element {
     if (!window.api) return
     setBusyAction('image-key')
     setErrorMessage('')
+    setStatusMessage('正在从本机运行中的微信自动提取图片解密密钥…')
     try {
-      const res = await window.api.autoGetImageKey({ save: true })
+      const res = await window.api.autoGetImageKey({
+        save: true,
+        accountRoot: selectedAccountRoot || scanPath.trim()
+      })
       if (!res.success) {
-        setErrorMessage(res.error || '自动获取图片密钥失败')
+        setErrorMessage(
+          res.error || '自动获取图片密钥失败：请确认微信已在登录状态，并在微信中任意点开一张图片后重试'
+        )
         return
       }
       if (res.xorKey !== undefined) {
         setImageXorKey(`0x${res.xorKey.toString(16).padStart(2, '0')}`)
       }
       if (res.aesKey) setImageAesKey(res.aesKey)
-      setStatusMessage('已自动提取并保存图片解密密钥')
+      setImageKeyConfigured(true)
+      setStatusMessage('图片解密密钥获取成功！现在导出的离线 HTML 将正常显示微信图片')
     } finally {
       setBusyAction(null)
     }
@@ -257,6 +314,7 @@ export default function App(): React.JSX.Element {
         return
       }
       await window.api.saveDbKey(targetRoot, dbKey.trim())
+      await refreshImageKeyStatus()
       const groupRes = await window.api.getGroupChats()
       if (!groupRes.success) {
         setErrorMessage(groupRes.error || '读取微信群聊列表失败')
@@ -321,6 +379,13 @@ export default function App(): React.JSX.Element {
       return
     }
 
+    const { startTime, endTime } = computeTimeRange(datePreset, customStartDate, customEndDate)
+    if (startTime && endTime && startTime > endTime) {
+      setErrorMessage('开始日期不能晚于结束日期')
+      return
+    }
+
+    const topics = parseTopicsInput(cleaningTopicsInput)
     setErrorMessage('')
     const jobId = `zhifou-${Date.now()}`
     setActiveJobId(jobId)
@@ -340,10 +405,18 @@ export default function App(): React.JSX.Element {
       format: 'html',
       outputName: outputName.trim() || (targets.length === 1 ? targets[0].name : '微信群聊归档'),
       outputDirectory: outputDirectory.trim() || undefined,
+      startTime,
+      endTime,
       kinds: selectedKinds,
       includeMedia,
       includeAvatars: true,
-      zip: zipOutput
+      zip: zipOutput,
+      cleaning: {
+        enabled: cleaningEnabled,
+        topics,
+        contextWindowSec: 300,
+        onlyMatched: cleaningOnlyMatched
+      }
     })
 
     setActiveJobId(null)
@@ -371,12 +444,15 @@ export default function App(): React.JSX.Element {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            知
-          </div>
+          <img
+            className="brand-mark"
+            src={ZHIFOU_LOGO_DATA_URL}
+            alt={APP_BRAND_NAME}
+            style={{ background: 'transparent', objectFit: 'cover' }}
+          />
           <div>
             <h1 className="brand-title">{APP_BRAND_NAME}</h1>
-            <p className="brand-subtitle">极简微信群聊离线导出工具 · 只读安全 · 零 API 费用</p>
+            <p className="brand-subtitle">极简微信群聊清洗与离线 HTML 导出工具 · 只读安全 · 零 API 费用</p>
           </div>
         </div>
         <div className="topbar-right">
@@ -385,7 +461,7 @@ export default function App(): React.JSX.Element {
               1. 导入微信群聊
             </span>
             <span className={`step-pill ${step === 'export' ? 'active' : ''}`}>
-              2. 勾选群聊并导出 HTML
+              2. 清洗筛选与导出 HTML
             </span>
           </div>
           {step === 'export' && (
@@ -405,7 +481,7 @@ export default function App(): React.JSX.Element {
             <div>
               <strong>{appInfo.name}</strong> · 版本 v{appInfo.version}
               <p className="section-desc">
-                纯离线 Windows 桌面工具，仅保留微信本地数据库只读解析与群聊静态 HTML
+                纯离线 Windows 桌面工具，仅保留微信本地数据库只读解析、关键词图文清洗与静态 HTML
                 导出能力，无任何云同步、AI 接口或外部联网请求。
               </p>
             </div>
@@ -510,8 +586,10 @@ export default function App(): React.JSX.Element {
               </div>
             </div>
 
-            <details className="details-box">
-              <summary>图片解密密钥（可选，用于离线 HTML 显示图片）</summary>
+            <details className="details-box" open={!imageKeyConfigured}>
+              <summary>
+                图片解密密钥（{imageKeyConfigured ? '已配置，导出图片将正常显示' : '未配置 — 点击右侧一键获取后方可导出图片'}）
+              </summary>
               <div className="row" style={{ marginTop: 10 }}>
                 <input
                   className="input"
@@ -526,12 +604,12 @@ export default function App(): React.JSX.Element {
                   placeholder="AES 密钥（16/32 字符）"
                 />
                 <button
-                  className="btn"
+                  className="btn btn-primary"
                   type="button"
                   disabled={busyAction === 'image-key'}
                   onClick={() => void handleAutoGetImageKey()}
                 >
-                  自动获取
+                  {busyAction === 'image-key' ? '提取中…' : '一键获取'}
                 </button>
                 <button className="btn" type="button" onClick={() => void handleSaveImageKeys()}>
                   保存
@@ -609,12 +687,110 @@ export default function App(): React.JSX.Element {
               </div>
             </div>
 
-            <div className="card config-panel">
+            <div className="card config-panel" style={{ overflowY: 'auto' }}>
               <div>
-                <h2 className="section-title">离线 HTML 导出设置</h2>
+                <h2 className="section-title">时间范围、数据清洗与离线 HTML 设置</h2>
                 <p className="section-desc">
-                  导出为可直接在浏览器离线打开的静态 HTML 档案（含时间线、发言人与媒体结构）。
+                  支持按时间范围导出，并在离线 HTML 中按「电梯」等候选主题自动联查文字与关联图片。
                 </p>
+              </div>
+
+              {includeMedia && (
+                <div
+                  className={`alert ${imageKeyConfigured ? 'alert-info' : 'alert-error'}`}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+                >
+                  <span>
+                    {imageKeyConfigured
+                      ? '图片解密密钥已就绪，导出的离线 HTML 将自动解密并显示图片'
+                      : '未配置图片解密密钥，导出的图片将无法查看'}
+                  </span>
+                  {!imageKeyConfigured && (
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      disabled={busyAction === 'image-key'}
+                      onClick={() => void handleAutoGetImageKey()}
+                    >
+                      {busyAction === 'image-key' ? '提取中…' : '一键获取图片密钥'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="field">
+                <label>导出时间范围</label>
+                <div className="kind-grid">
+                  {(
+                    [
+                      ['all', '全部时间'],
+                      ['7d', '近 7 天'],
+                      ['30d', '近 30 天'],
+                      ['90d', '近 90 天'],
+                      ['custom', '自定义日期']
+                    ] as [DatePreset, string][]
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`btn ${datePreset === id ? 'btn-primary' : ''}`}
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                      onClick={() => setDatePreset(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {datePreset === 'custom' && (
+                  <div className="row" style={{ marginTop: 6 }}>
+                    <input
+                      type="date"
+                      className="input"
+                      value={customStartDate}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                      aria-label="开始日期"
+                    />
+                    <span>至</span>
+                    <input
+                      type="date"
+                      className="input"
+                      value={customEndDate}
+                      onChange={(e) => setCustomEndDate(e.target.value)}
+                      aria-label="结束日期"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="details-box">
+                <label className="row" style={{ fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={cleaningEnabled}
+                    onChange={(e) => setCleaningEnabled(e.target.checked)}
+                  />
+                  <span>启用数据清洗与专题候选图文联查（如“电梯”）</span>
+                </label>
+                {cleaningEnabled && (
+                  <div className="field" style={{ marginTop: 8 }}>
+                    <label htmlFor="cleaning-topics-input">候选主题关键词（逗号或空格分隔）</label>
+                    <input
+                      id="cleaning-topics-input"
+                      className="input"
+                      value={cleaningTopicsInput}
+                      onChange={(e) => setCleaningTopicsInput(e.target.value)}
+                      placeholder="例如：电梯, 维保, 漏水, 天台, 物业"
+                    />
+                    <label className="row" style={{ fontWeight: 500, marginTop: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={cleaningOnlyMatched}
+                        onChange={(e) => setCleaningOnlyMatched(e.target.checked)}
+                      />
+                      <span>仅导出命中候选主题及其关联图片的清洗精简版（过滤无关闲聊）</span>
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div className="field">
@@ -735,7 +911,7 @@ export default function App(): React.JSX.Element {
       </main>
 
       <footer className="footer-bar">
-        <span>{APP_BRAND_NAME} · 纯离线微信群聊 HTML 导出工具</span>
+        <span>{APP_BRAND_NAME} · 纯离线微信群聊清洗与 HTML 导出工具</span>
         <span>v{appInfo.version} · 严格只读</span>
       </footer>
     </div>
