@@ -1,4 +1,4 @@
-name: Build & Release Lucky（知否） Windows
+name: Build & Release Miya(知否) Windows
 
 on:
   push:
@@ -44,10 +44,10 @@ jobs:
       - name: Upload Windows installer artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: Lucky-Zhifou-win-x64
+          name: Miya-Zhifou-win-x64
           path: |
-            dist/Lucky-Zhifou-Setup.exe
-            dist/Lucky-Zhifou-Portable.exe
+            dist/Miya-*-win-x64-setup.exe
+            dist/Miya-*-win-x64-portable.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

@@ -1,6 +1,6 @@
 # Third-Party Notices & Upstream Attribution
 
-**Lucky(知否)** is a minimal, offline-first Windows desktop derivative forked from the open-source project **TraceMemo**:
+**Miya(知否)** is a standalone, offline-first Windows desktop derivative forked from the open-source project **TraceMemo**:
 
 - Upstream Project: https://github.com/Wxw-Gu/TraceMemo
 - Upstream Author: Wxw-Gu / Qingmao

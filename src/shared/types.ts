@@ -48,6 +48,11 @@ export interface Message {
   exportMediaType?: 'image' | 'video' | 'sticker' | 'file'
   exportMediaName?: string
   exportMediaQuality?: ExportImageQuality
+  exportMediaSha256?: string
+  exportMediaDHash?: string
+  exportMediaSolidBgRatio?: number
+  exportMediaIsLikelyPoster?: boolean
+  exportMediaPosterReason?: string
   exportShowAvatar?: boolean
   exportMediaError?: string
   exportAvatarUrl?: string

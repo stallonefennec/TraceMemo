@@ -1,8 +1,8 @@
 import type { Message } from './types'
 
-export const APP_BRAND_NAME = 'Lucky(知否)'
-export const APP_SHORT_NAME = 'Lucky-Zhifou'
-export const APP_TAGLINE = '极简纯离线 Windows 微信证据整理与静态网页导出工具'
+export const APP_BRAND_NAME = 'Miya(知否)'
+export const APP_SHORT_NAME = 'Miya-Zhifou'
+export const APP_TAGLINE = '独立单应用直连 PC 微信 · 三层海报清洗 · 离线 HTML 导出工具'
 
 export const DEFAULT_EVIDENCE_CATEGORIES = [
   '电梯维保通知',
@@ -58,6 +58,7 @@ export interface LuckyUpdateInfo {
   currentVersion: string
   latestVersion: string
   releaseName?: string
+  releaseNotes?: string
   releaseUrl?: string
   downloadUrl?: string
   assetName?: string

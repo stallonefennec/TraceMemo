@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto'
+
+export const POSTER_SOLID_BG_THRESHOLD = 0.65
+export const DHASH_TEMPLATE_MAX_DISTANCE = 6
+
 export interface ImageNoiseMetrics {
   dHash?: string
   solidBgRatio: number
@@ -26,7 +31,7 @@ export function analyzeRgbaBitmapForPoster(frame: RgbaFrame): {
 
   // 1. Dominant quantized color bucket ratio (quantize RGB into 16-step buckets)
   // Flat promotional posters (e.g. property notices with solid pink/white/blue canvas)
-  // typically have >= 45% of pixels falling into the top 2 flat color buckets.
+  // typically have >= 65% of pixels falling into the top 2 flat color buckets.
   const bucketCounts = new Map<number, number>()
   const totalPixels = width * height
   for (let i = 0; i < totalPixels; i += 1) {
@@ -89,7 +94,6 @@ export async function inspectImageFileNoise(filePath: string): Promise<{
   solidBgRatio: number
 }> {
   try {
-    // Use Electron's built-in nativeImage when running inside Electron main process
     const electronMod = await import('electron')
     const nativeImage = electronMod.nativeImage
     if (!nativeImage) return { solidBgRatio: 0 }
@@ -110,5 +114,36 @@ export async function inspectImageFileNoise(filePath: string): Promise<{
     })
   } catch {
     return { solidBgRatio: 0 }
+  }
+}
+
+export async function inspectImageBufferNoise(buffer: Buffer): Promise<{
+  sha256: string
+  dHash?: string
+  solidBgRatio: number
+}> {
+  const sha256 = createHash('sha256').update(buffer).digest('hex')
+  try {
+    const electronMod = await import('electron')
+    const nativeImage = electronMod.nativeImage
+    if (!nativeImage) return { sha256, solidBgRatio: 0 }
+
+    const img = nativeImage.createFromBuffer(buffer)
+    if (img.isEmpty()) return { sha256, solidBgRatio: 0 }
+
+    const resized = img.resize({ width: 32, height: 32, quality: 'good' })
+    const bitmap = resized.toBitmap()
+    const size = resized.getSize()
+    if (!size.width || !size.height || bitmap.length < size.width * size.height * 4) {
+      return { sha256, solidBgRatio: 0 }
+    }
+    const metrics = analyzeRgbaBitmapForPoster({
+      width: size.width,
+      height: size.height,
+      data: bitmap
+    })
+    return { sha256, ...metrics }
+  } catch {
+    return { sha256, solidBgRatio: 0 }
   }
 }

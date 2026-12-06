@@ -23,24 +23,30 @@ function materializeLuckyIcons() {
   fs.writeFileSync(path.join(projectRoot, 'build', 'icon.ico'), Buffer.concat([header, png]))
   fs.writeFileSync(path.join(projectRoot, 'build', 'icon.png'), png)
   fs.writeFileSync(path.join(projectRoot, 'resources', 'icon.png'), png)
-  console.log('[prepare-win-runtime] Materialized Lucky(知否) 256x256 icon.ico and icon.png.')
+  console.log('[prepare-win-runtime] Materialized Miya(知否) 256x256 icon.ico and icon.png.')
 }
 
 function verifyWindowsRuntime() {
   materializeLuckyIcons()
-  const ocrNativePath = path.join(
-    projectRoot,
-    'node_modules',
-    '@napi-rs',
-    'system-ocr-win32-x64-msvc',
-    'system-ocr.win32-x64-msvc.node'
-  )
-  if (!fs.existsSync(ocrNativePath)) {
-    throw new Error(`[prepare-win-runtime] Missing Windows System OCR native module: ${ocrNativePath}`)
+  const requiredNativeDlls = [
+    path.join(projectRoot, 'resources', 'key', 'win32', 'x64', 'wx_key.dll'),
+    path.join(projectRoot, 'resources', 'wcdb', 'win32', 'x64', 'WCDB.dll'),
+    path.join(projectRoot, 'resources', 'wcdb', 'win32', 'x64', 'wcdb_api.dll'),
+    path.join(projectRoot, 'resources', 'wcdb', 'win32', 'x64', 'SDL2.dll'),
+    path.join(projectRoot, 'resources', 'runtime', 'win32', 'vcruntime140.dll'),
+    path.join(projectRoot, 'resources', 'runtime', 'win32', 'msvcp140.dll')
+  ]
+  const missing = requiredNativeDlls.filter((p) => !fs.existsSync(p))
+  if (missing.length > 0) {
+    throw new Error(`[prepare-win-runtime] Missing Windows native WeChat DLLs: ${missing.join(', ')}`)
   }
-  console.log('[prepare-win-runtime] Windows x64 System OCR native module verified.')
+  console.log('[prepare-win-runtime] Windows x64 WeChat native DLLs (wx_key.dll / WCDB.dll) verified.')
 }
 
 if (require.main === module) verifyWindowsRuntime()
 
-module.exports = { verifyWindowsRuntime, materializeLuckyIcons }
+module.exports = {
+  verifyWindowsRuntime,
+  materializeLuckyIcons,
+  materializeMiyaIcons: materializeLuckyIcons
+}

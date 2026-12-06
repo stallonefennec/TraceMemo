@@ -3,13 +3,14 @@ import { spawn } from 'node:child_process'
 import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LuckyUpdateInfo, LuckyUpdateProgress } from '../shared/lucky-evidence'
 
+const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases/latest'
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases?per_page=10'
-const UPDATER_USER_AGENT = 'Lucky-Zhifou-Updater/2.8'
+const UPDATER_USER_AGENT = 'Miya-Zhifou-Updater/2.8'
 
 export interface GitHubReleaseAsset {
   name: string
@@ -51,12 +52,17 @@ export function selectUpdateAsset(
   const assets = Array.isArray(release.assets) ? release.assets : []
   const targetSuffix = isPortable ? '-win-x64-portable.exe' : '-win-x64-setup.exe'
   const exeAsset =
-    assets.find((a) => a.name.toLowerCase().endsWith(targetSuffix)) ||
-    assets.find((a) =>
-      isPortable
-        ? a.name.toLowerCase().includes('portable') && a.name.toLowerCase().endsWith('.exe')
-        : a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')
-    ) ||
+    assets.find((a) => {
+      const lower = a.name.toLowerCase()
+      return lower.startsWith('miya-') && lower.endsWith(targetSuffix)
+    }) ||
+    assets.find((a) => {
+      const lower = a.name.toLowerCase()
+      if (!lower.startsWith('miya')) return false
+      return isPortable
+        ? lower.includes('portable') && lower.endsWith('.exe')
+        : lower.includes('setup') && lower.endsWith('.exe')
+    }) ||
     null
   const sha256Asset =
     assets.find((a) => a.name.toLowerCase() === 'sha256sums.txt') || null
@@ -77,6 +83,27 @@ export function parseExpectedSha256(sumsText: string, fileName: string): string 
     }
   }
   return null
+}
+
+function summarizeReleaseNotes(body?: string): string | undefined {
+  const lines = String(body || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !line.startsWith('#') &&
+        !line.startsWith('```') &&
+        !/^[a-f0-9]{64}\s+/i.test(line) &&
+        !/^- Commit:/i.test(line) &&
+        !/^- 构建环境：/i.test(line)
+    )
+    .map((line) => line.replace(/^[-*]\s+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 2)
+  if (lines.length === 0) return undefined
+  const joined = lines.join('；')
+  return joined.length > 140 ? `${joined.slice(0, 137)}…` : joined
 }
 
 export function evaluateReleasesForUpdate(
@@ -120,6 +147,7 @@ export function evaluateReleasesForUpdate(
     currentVersion,
     latestVersion: best.versionStr,
     releaseName: best.release.name || best.release.tag_name,
+    releaseNotes: summarizeReleaseNotes(best.release.body),
     releaseUrl: best.release.html_url,
     downloadUrl: best.exeAsset.browser_download_url,
     assetName: best.exeAsset.name,
@@ -143,6 +171,23 @@ export async function checkForLuckyUpdate(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8000)
   try {
+    const latestRes = await fetch(GITHUB_LATEST_RELEASE_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': UPDATER_USER_AGENT
+      },
+      signal: controller.signal
+    })
+    if (latestRes.ok) {
+      const latest = (await latestRes.json()) as GitHubReleaseRecord
+      if (latest && latest.tag_name) {
+        const evaluatedLatest = evaluateReleasesForUpdate([latest], currentVersion, isPortable)
+        if (evaluatedLatest.hasUpdate || evaluatedLatest.releaseUrl) {
+          return evaluatedLatest
+        }
+      }
+    }
+
     const response = await fetch(GITHUB_RELEASES_API, {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -185,7 +230,7 @@ export async function downloadAndInstallLuckyUpdate(
     return { success: false, error: '自动覆盖安装仅支持 Windows 桌面端' }
   }
 
-  const workDir = join(tmpdir(), 'lucky-zhifou-update')
+  const workDir = join(tmpdir(), 'miya-zhifou-update')
   await mkdir(workDir, { recursive: true })
   const targetFile = join(workDir, updateInfo.assetName)
 
@@ -261,7 +306,7 @@ export async function downloadAndInstallLuckyUpdate(
       message: '校验通过，正在自动覆盖安装并重启…'
     })
 
-    const helperCmd = join(workDir, 'apply-lucky-update.cmd')
+    const helperCmd = join(workDir, 'apply-miya-update.cmd')
     const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
     const currentPid = process.pid
 
@@ -269,26 +314,27 @@ export async function downloadAndInstallLuckyUpdate(
       const script = [
         '@echo off',
         'chcp 65001 >nul',
-        `:waitloop`,
+        ':waitloop',
         `tasklist /FI "PID eq ${currentPid}" 2>nul | find "${currentPid}" >nul`,
-        `if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto waitloop)`,
+        'if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto waitloop)',
         `move /Y "${targetFile}" "${portableTarget}" >nul`,
         `start "" "${portableTarget}"`,
-        `del "%~f0"`
+        'del "%~f0"'
       ].join('\r\n')
       await writeFile(helperCmd, script, 'utf8')
     } else {
       const relaunchExe = process.execPath
+      const installDir = dirname(relaunchExe).replace(/[\\/]+$/, '')
       const script = [
         '@echo off',
         'chcp 65001 >nul',
-        `:waitloop`,
+        ':waitloop',
         `tasklist /FI "PID eq ${currentPid}" 2>nul | find "${currentPid}" >nul`,
-        `if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto waitloop)`,
-        `"${targetFile}" /S`,
+        'if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto waitloop)',
+        `"${targetFile}" /S /D=${installDir}`,
         `if exist "${relaunchExe}" start "" "${relaunchExe}"`,
         `del /Q "${targetFile}" >nul 2>&1`,
-        `del "%~f0"`
+        'del "%~f0"'
       ].join('\r\n')
       await writeFile(helperCmd, script, 'utf8')
     }

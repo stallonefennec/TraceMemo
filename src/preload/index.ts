@@ -1,70 +1,74 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type {
-  LuckyHtmlExportOptions,
-  LuckyOcrProgress,
-  LuckySearchFilter,
-  LuckyUpdateInfo,
-  LuckyUpdateProgress,
-  MediaReviewStatus,
-  RelevanceMark
-} from '../shared/lucky-evidence'
+import type { ExportJobProgress, ExportRequest, ExportResult } from '../shared/export'
+import type { SaveImageKeyRequest } from '../shared/image-decryption'
+import type { LuckyUpdateInfo, LuckyUpdateProgress } from '../shared/lucky-evidence'
 
 const api = {
   getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
-  selectImportDirectory: () => ipcRenderer.invoke('lucky:selectImportDirectory'),
-  selectImportJson: () => ipcRenderer.invoke('lucky:selectImportJson'),
-  importPath: (inputPath: string) => ipcRenderer.invoke('lucky:importPath', inputPath),
-  getDataset: () => ipcRenderer.invoke('lucky:getDataset'),
-  getOcrCapability: (force?: boolean) => ipcRenderer.invoke('lucky:getOcrCapability', force),
-  runOcr: () => ipcRenderer.invoke('lucky:runOcr'),
-  cancelOcr: () => ipcRenderer.invoke('lucky:cancelOcr'),
-  onOcrProgress: (callback: (progress: LuckyOcrProgress) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, progress: LuckyOcrProgress): void => {
-      callback(progress)
+  getDefaultRoots: () => ipcRenderer.invoke('db:getDefaultRoots'),
+  selectDbDirectory: () => ipcRenderer.invoke('db:selectDirectory'),
+  discoverAccounts: (inputPath: string) => ipcRenderer.invoke('accounts:discover', inputPath),
+  getSavedDbKey: (accountRoot: string) => ipcRenderer.invoke('key:getSavedDbKey', accountRoot),
+  saveDbKey: (accountRoot: string, key: string) =>
+    ipcRenderer.invoke('key:saveDbKey', accountRoot, key),
+  clearSavedDbKey: (accountRoot: string) => ipcRenderer.invoke('key:clearSavedDbKey', accountRoot),
+  readClipboardDbKey: () => ipcRenderer.invoke('key:readClipboardDbKey'),
+  autoGetDbKey: (accountRoot: string, options?: { save?: boolean }) =>
+    ipcRenderer.invoke('key:autoGetDbKey', accountRoot, options),
+  onDbKeyStatus: (callback: (payload: { message: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { message: string }): void => {
+      callback(payload)
     }
-    ipcRenderer.on('lucky:ocr-progress', listener)
-    return () => ipcRenderer.removeListener('lucky:ocr-progress', listener)
+    ipcRenderer.on('key:dbKeyStatus', listener)
+    return () => ipcRenderer.removeListener('key:dbKeyStatus', listener)
   },
-  search: (filter: LuckySearchFilter) => ipcRenderer.invoke('lucky:search', filter),
-  getCandidateDetail: (payload: {
-    messageId: string
-    activeQuery?: string
-    enableSynonyms?: boolean
-  }) => ipcRenderer.invoke('lucky:getCandidateDetail', payload),
-  getAllMedia: () => ipcRenderer.invoke('lucky:getAllMedia'),
-  updateMediaStatus: (payload: { mediaIds: string[]; status: MediaReviewStatus }) =>
-    ipcRenderer.invoke('lucky:updateMediaStatus', payload),
-  restoreAllMedia: (payload: { targetStatus: 'hidden' | 'trashed' }) =>
-    ipcRenderer.invoke('lucky:restoreAllMedia', payload),
-  markRelevance: (payload: { messageIds: string[]; mark: RelevanceMark }) =>
-    ipcRenderer.invoke('lucky:markRelevance', payload),
-  setCategories: (payload: { messageIds: string[]; categories: string[] }) =>
-    ipcRenderer.invoke('lucky:setCategories', payload),
-  addCustomCategory: (name: string) => ipcRenderer.invoke('lucky:addCustomCategory', name),
-  readImageDataUrl: (filePath: string) => ipcRenderer.invoke('lucky:readImageDataUrl', filePath),
-  revealFile: (targetPath: string) => ipcRenderer.invoke('lucky:revealFile', targetPath),
-  openPath: (targetPath: string) => ipcRenderer.invoke('lucky:openPath', targetPath),
-  selectExportDirectory: () => ipcRenderer.invoke('lucky:selectExportDirectory'),
-  exportHtml: (options?: LuckyHtmlExportOptions) => ipcRenderer.invoke('lucky:exportHtml', options),
-  checkUpdate: (): Promise<LuckyUpdateInfo> => ipcRenderer.invoke('lucky:checkUpdate'),
-  installUpdate: (updateInfo: LuckyUpdateInfo) => ipcRenderer.invoke('lucky:installUpdate', updateInfo),
+  getImageKeyConfig: () => ipcRenderer.invoke('image:getConfig'),
+  getImageDecryptionStatus: () => ipcRenderer.invoke('image:getStatus'),
+  saveImageKeyConfig: (request: SaveImageKeyRequest) =>
+    ipcRenderer.invoke('image:saveConfig', request),
+  autoGetImageKey: (options?: { save?: boolean; accountRoot?: string }) =>
+    ipcRenderer.invoke('key:autoGetImageKey', options),
+  onImageKeyStatus: (callback: (payload: { message: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { message: string }): void => {
+      callback(payload)
+    }
+    ipcRenderer.on('key:imageKeyStatus', listener)
+    return () => ipcRenderer.removeListener('key:imageKeyStatus', listener)
+  },
+  initDb: (key: string, accountRoot?: string) => ipcRenderer.invoke('db:init', key, accountRoot),
+  getGroupChats: (filter?: string) => ipcRenderer.invoke('db:getGroupChats', filter),
+  selectExportDirectory: () => ipcRenderer.invoke('export:selectDirectory'),
+  startExport: (request: ExportRequest): Promise<ExportResult> =>
+    ipcRenderer.invoke('export:start', request),
+  cancelExport: (jobId: string) => ipcRenderer.invoke('export:cancel', jobId),
+  revealExport: (path: string) => ipcRenderer.invoke('export:reveal', path),
+  openPath: (path: string) => ipcRenderer.invoke('export:openPath', path),
+  checkUpdate: (): Promise<LuckyUpdateInfo> => ipcRenderer.invoke('updater:check'),
+  installUpdate: (updateInfo: LuckyUpdateInfo) => ipcRenderer.invoke('updater:install', updateInfo),
   onUpdateProgress: (callback: (progress: LuckyUpdateProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: LuckyUpdateProgress): void => {
       callback(progress)
     }
-    ipcRenderer.on('lucky:update-progress', listener)
-    return () => ipcRenderer.removeListener('lucky:update-progress', listener)
+    ipcRenderer.on('updater:progress', listener)
+    return () => ipcRenderer.removeListener('updater:progress', listener)
+  },
+  onExportProgress: (callback: (progress: ExportJobProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: ExportJobProgress): void => {
+      callback(progress)
+    }
+    ipcRenderer.on('export:progress', listener)
+    return () => ipcRenderer.removeListener('export:progress', listener)
   }
 }
 
-export type LuckyApi = typeof api
+export type ZhifouApi = typeof api
 
 if (process.contextIsolated) {
   try {
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
-    console.error('[Preload] Failed to expose Lucky API:', error)
+    console.error('[Preload] Failed to expose Miya API:', error)
   }
 } else {
-  ;(window as unknown as { api: LuckyApi }).api = api
+  ;(window as unknown as { api: ZhifouApi }).api = api
 }

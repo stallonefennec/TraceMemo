@@ -28,6 +28,7 @@ import { resolveMemberName } from '../shared/member-names'
 import { filesystemSafeName } from '../shared/contact-name'
 import { macWechatRuntimeManager } from './services/mac-wechat-runtime-manager'
 import { isReadOnlyMode } from './services/read-only-mode'
+import { inspectImageBufferNoise } from './lucky-image-noise'
 
 const unescapeXmlForExport = (text: string): string =>
   text
@@ -60,7 +61,7 @@ const exportStamp = (): string => {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
 }
-const defaultExportRoot = (): string => join(app.getPath('documents'), 'TraceMemo', '导出')
+const defaultExportRoot = (): string => join(app.getPath('documents'), 'Miya(知否)', '导出')
 const legacyExportRoot = (): string => join(app.getPath('documents'), 'WechatExplorer', '导出')
 const resolveDefaultExportRoot = async (outputFolder?: string): Promise<string> => {
   if (!outputFolder) return defaultExportRoot()
@@ -281,6 +282,11 @@ const mergeArchiveMessage = (previous: Message, current: Message): Message => {
     'exportMediaType',
     'exportMediaName',
     'exportMediaQuality',
+    'exportMediaSha256',
+    'exportMediaDHash',
+    'exportMediaSolidBgRatio',
+    'exportMediaIsLikelyPoster',
+    'exportMediaPosterReason',
     'exportAvatarUrl'
   ]
   for (const key of preserveWhenMissing) {
@@ -428,11 +434,11 @@ export async function readHtmlArchive(
   }
 }
 
-async function writeZipArchive(
+export async function writeZipArchive(
   outputDir: string,
   zipPath: string,
   folderName: string,
-  jobId: string
+  jobId?: string
 ): Promise<void> {
   const temporaryPath = `${zipPath}.tmp-${process.pid}-${Date.now()}`
   await fs.rm(temporaryPath, { force: true })
@@ -442,7 +448,7 @@ async function writeZipArchive(
     output.once('error', reject)
   })
   const archive = new ZipArchive({ zlib: { level: 6 } })
-  activeArchives.set(jobId, archive)
+  if (jobId) activeArchives.set(jobId, archive)
   try {
     await new Promise<void>((resolve, reject) => {
       let settled = false
@@ -462,7 +468,7 @@ async function writeZipArchive(
       archive.directory(outputDir, safeFilePart(folderName))
       void archive.finalize().catch(finish)
     })
-    if (!jobs.has(jobId)) throw new Error('已取消')
+    if (jobId && !jobs.has(jobId)) throw new Error('已取消')
     try {
       await fs.rename(temporaryPath, zipPath)
     } catch (error) {
@@ -471,7 +477,7 @@ async function writeZipArchive(
       await fs.rename(temporaryPath, zipPath)
     }
   } finally {
-    activeArchives.delete(jobId)
+    if (jobId) activeArchives.delete(jobId)
     if (!output.closed) {
       output.destroy()
       await new Promise<void>((resolve) => output.once('close', () => resolve()))
@@ -1546,8 +1552,12 @@ async function runSingleExport(
                 await fs.writeFile(join(outputDir, 'media', name), decoded.buffer)
                 markResourceExists(mediaUrl)
               }
+              const noise = await inspectImageBufferNoise(decoded.buffer)
               message.exportMediaUrl = mediaUrl
               message.exportMediaType = 'image'
+              message.exportMediaSha256 = noise.sha256
+              message.exportMediaDHash = noise.dHash
+              message.exportMediaSolidBgRatio = noise.solidBgRatio
               message.exportMediaQuality = downloadedOriginalImage
                 ? 'original'
                 : imageFileQuality(decryptedImage!.filePath)

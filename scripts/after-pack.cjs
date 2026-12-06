@@ -4,17 +4,28 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 
+function validatePackagedNativeDlls(resourcesDir) {
+  const resRoot = path.join(resourcesDir, 'resources')
+  const requiredDlls = [
+    path.join(resRoot, 'key', 'win32', 'x64', 'wx_key.dll'),
+    path.join(resRoot, 'wcdb', 'win32', 'x64', 'WCDB.dll'),
+    path.join(resRoot, 'wcdb', 'win32', 'x64', 'wcdb_api.dll'),
+    path.join(resRoot, 'wcdb', 'win32', 'x64', 'SDL2.dll'),
+    path.join(resRoot, 'runtime', 'win32', 'vcruntime140.dll'),
+    path.join(resRoot, 'runtime', 'win32', 'msvcp140.dll')
+  ]
+  const missing = requiredDlls.filter((p) => !fs.existsSync(p))
+  if (missing.length > 0) {
+    throw new Error(`[after-pack] Missing packaged Windows native DLLs: ${missing.join(', ')}`)
+  }
+  console.log('[after-pack] Packaged Windows native DLLs (wx_key.dll / WCDB.dll) verified.')
+}
+
 function validateUnpackedModules(resourcesDir) {
   const unpackedRoot = path.join(resourcesDir, 'app.asar.unpacked', 'node_modules')
   const requiredPaths = [
-    path.join(unpackedRoot, '@napi-rs', 'system-ocr', 'package.json'),
-    path.join(unpackedRoot, '@napi-rs', 'system-ocr', 'index.js'),
-    path.join(
-      unpackedRoot,
-      '@napi-rs',
-      'system-ocr-win32-x64-msvc',
-      'system-ocr.win32-x64-msvc.node'
-    ),
+    path.join(unpackedRoot, 'koffi', 'package.json'),
+    path.join(unpackedRoot, '@koromix', 'koffi-win32-x64', 'package.json'),
     path.join(unpackedRoot, 'ffmpeg-static', 'ffmpeg.exe')
   ]
   const missing = requiredPaths.filter((p) => !fs.existsSync(p))
@@ -24,13 +35,13 @@ function validateUnpackedModules(resourcesDir) {
 }
 
 function runPackagedExecutableSmokeTest(appOutDir) {
-  const exePath = path.join(appOutDir, 'Lucky-Zhifou.exe')
+  const exePath = path.join(appOutDir, 'Miya-Zhifou.exe')
   if (!fs.existsSync(exePath)) {
     throw new Error(`[after-pack] Missing packaged executable: ${exePath}`)
   }
-  const reportPath = path.join(os.tmpdir(), `lucky-zhifou-smoke-${Date.now()}.json`)
+  const reportPath = path.join(os.tmpdir(), `miya-zhifou-smoke-${Date.now()}.json`)
   try {
-    execFileSync(exePath, ['--lucky-smoke-test', `--smoke-report=${reportPath}`], {
+    execFileSync(exePath, ['--miya-smoke-test', `--smoke-report=${reportPath}`], {
       stdio: 'inherit',
       timeout: 60_000,
       env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' }
@@ -40,15 +51,15 @@ function runPackagedExecutableSmokeTest(appOutDir) {
     }
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
     if (
-      report.brand !== 'Lucky(知否)' ||
-      report.importedMessages !== 3 ||
-      report.elevatorDirectHits < 2 ||
-      !report.exportSuccess ||
+      report.brand !== 'Miya(知否)' ||
+      !report.dllsReady ||
+      !report.cleaningVerified ||
+      !report.updaterVerified ||
       !report.indexExists
     ) {
       throw new Error(`[after-pack] Packaged smoke test assertions failed: ${JSON.stringify(report)}`)
     }
-    console.log('[after-pack] Packaged Lucky-Zhifou.exe smoke test PASSED:', JSON.stringify(report))
+    console.log('[after-pack] Packaged Miya-Zhifou.exe smoke test PASSED:', JSON.stringify(report))
   } finally {
     try {
       if (fs.existsSync(reportPath)) fs.unlinkSync(reportPath)
@@ -67,9 +78,10 @@ module.exports = async function afterPack(context) {
   if (!fs.existsSync(iconPath)) {
     throw new Error(`[after-pack] Missing app icon resource: ${iconPath}`)
   }
+  validatePackagedNativeDlls(resourcesDir)
   validateUnpackedModules(resourcesDir)
   if (process.platform === 'win32') {
     runPackagedExecutableSmokeTest(context.appOutDir)
   }
-  console.log('[after-pack] Lucky(知否) Windows x64 runtime & executable smoke test passed.')
+  console.log('[after-pack] Miya(知否) Windows x64 runtime & executable smoke test passed.')
 }

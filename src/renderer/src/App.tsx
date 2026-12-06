@@ -1,1482 +1,1052 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
+import type { AppInfo, GroupChatItem } from '../../preload/index.d'
+import type { WechatAccountCandidate } from '../../shared/database-key'
+import type { ExportJobProgress, ExportMessageKind } from '../../shared/export'
+import type { ImageDecryptionStatus } from '../../shared/image-decryption'
 import {
   APP_BRAND_NAME,
-  DEFAULT_EVIDENCE_CATEGORIES,
   DEFAULT_EXCLUDE_KEYWORDS,
-  type LuckyCandidateDetail,
-  type LuckyDatasetSummary,
-  type LuckyMediaItem,
-  type LuckyOcrCapability,
-  type LuckyOcrProgress,
-  type LuckySearchHit,
-  type LuckySearchResult,
   type LuckyUpdateInfo,
-  type LuckyUpdateProgress,
-  type LuckyWorkspaceState,
-  type MediaReviewStatus,
-  type RelevanceMark
+  type LuckyUpdateProgress
 } from '../../shared/lucky-evidence'
+import { ZHIFOU_LOGO_DATA_URL } from './assets/zhifou-logo'
 
-interface MediaGalleryEntry {
-  media: LuckyMediaItem
-  messageId: string
-  archiveIndex: number
-  sender: string
-  datetime: string
-  conversationName: string
-  content: string
-  status: MediaReviewStatus
+const DEFAULT_TOPICS_TEXT = '电梯, 维保, 漏水, 天台, 停运, 故障, 维修'
+const DEFAULT_EXCLUDE_TEXT = DEFAULT_EXCLUDE_KEYWORDS.join(', ')
+
+const DEFAULT_KINDS: { id: ExportMessageKind; label: string }[] = [
+  { id: 'text', label: '文字' },
+  { id: 'image', label: '图片' },
+  { id: 'video', label: '视频' },
+  { id: 'voice', label: '语音' },
+  { id: 'sticker', label: '表情' },
+  { id: 'file', label: '文件' },
+  { id: 'share', label: '分享' },
+  { id: 'location', label: '位置' },
+  { id: 'system', label: '系统' }
+]
+
+const PHASE_LABELS: Record<ExportJobProgress['phase'], string> = {
+  reading: '正在只读读取群聊消息…',
+  parsing: '正在解析聊天记录…',
+  media: '正在解密图片并分析海报特征…',
+  transcribing: '正在整理媒体资源…',
+  writing: '正在写入离线 HTML 网页…',
+  compressing: '正在打包 ZIP…',
+  completed: '导出完成',
+  cancelled: '已取消导出',
+  failed: '导出失败'
 }
 
-type WorkspaceTab = 'search' | 'images' | 'all'
-type ImageFilterMode = 'visible' | 'keyword' | 'poster' | 'duplicate' | 'hidden' | 'trashed'
+type DatePreset = 'all' | '7d' | '30d' | '90d' | 'custom'
 
-const imageDataUrlCache = new Map<string, string>()
-
-function LocalImageThumb({
-  filePath,
-  alt,
-  className,
-  onClick
-}: {
-  filePath: string
-  alt: string
-  className?: string
-  onClick?: (dataUrl: string) => void
-}): React.JSX.Element {
-  const [src, setSrc] = useState<string>(() => imageDataUrlCache.get(filePath) || '')
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    let active = true
-    if (!filePath) {
-      setFailed(true)
-      return
-    }
-    const cached = imageDataUrlCache.get(filePath)
-    if (cached) {
-      setSrc(cached)
-      return
-    }
-    window.api
-      .readImageDataUrl(filePath)
-      .then((res: { success: boolean; dataUrl?: string }) => {
-        if (!active) return
-        if (res.success && res.dataUrl) {
-          imageDataUrlCache.set(filePath, res.dataUrl)
-          setSrc(res.dataUrl)
-        } else {
-          setFailed(true)
-        }
-      })
-      .catch(() => {
-        if (active) setFailed(true)
-      })
-    return () => {
-      active = false
-    }
-  }, [filePath])
-
-  if (failed) {
-    return <div className="img-fallback">图片不可用</div>
-  }
-  if (!src) {
-    return <div className="img-fallback">加载中…</div>
-  }
-  return <img src={src} alt={alt} className={className} onClick={() => onClick?.(src)} />
-}
-
-function highlightText(text: string, terms: string[]): React.ReactNode {
-  if (!text || terms.length === 0) return text
-  const escaped = terms
-    .filter((t) => t.length > 0)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  if (escaped.length === 0) return text
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi')
-  const parts = text.split(regex)
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <mark key={idx} className="hl">
-        {part}
-      </mark>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
+function parseKeywordsInput(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\s,，、;；\n]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
     )
   )
 }
 
-export function App(): React.JSX.Element {
-  const [appVersion, setAppVersion] = useState('2.8.1')
+function computeTimeRange(
+  preset: DatePreset,
+  customStart: string,
+  customEnd: string
+): { startTime?: number; endTime?: number } {
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (preset === '7d') return { startTime: nowSec - 7 * 86400, endTime: nowSec }
+  if (preset === '30d') return { startTime: nowSec - 30 * 86400, endTime: nowSec }
+  if (preset === '90d') return { startTime: nowSec - 90 * 86400, endTime: nowSec }
+  if (preset === 'custom') {
+    const startTime = customStart
+      ? Math.floor(new Date(`${customStart}T00:00:00`).getTime() / 1000)
+      : undefined
+    const endTime = customEnd
+      ? Math.floor(new Date(`${customEnd}T23:59:59`).getTime() / 1000)
+      : undefined
+    return {
+      startTime: Number.isFinite(startTime) ? startTime : undefined,
+      endTime: Number.isFinite(endTime) ? endTime : undefined
+    }
+  }
+  return {}
+}
+
+export default function App(): React.JSX.Element {
+  const [appInfo, setAppInfo] = useState<AppInfo>({
+    name: APP_BRAND_NAME,
+    tagline: '单应用直连 PC 微信 · 三层海报清洗 · 离线 HTML 导出工具',
+    version: '2.8.2',
+    platform: 'win32',
+    arch: 'x64',
+    readOnly: true,
+    offlineOnly: true
+  })
+
+  const [step, setStep] = useState<'connect' | 'export'>('connect')
+  const [showAbout, setShowAbout] = useState(false)
+
+  const [scanPath, setScanPath] = useState('')
+  const [accounts, setAccounts] = useState<WechatAccountCandidate[]>([])
+  const [selectedAccountRoot, setSelectedAccountRoot] = useState('')
+  const [dbKey, setDbKey] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+
+  const [imageXorKey, setImageXorKey] = useState('')
+  const [imageAesKey, setImageAesKey] = useState('')
+  const [imageKeyConfigured, setImageKeyConfigured] = useState(false)
+  const [imageStatus, setImageStatus] = useState<ImageDecryptionStatus | null>(null)
+
+  const [groups, setGroups] = useState<GroupChatItem[]>([])
+  const [groupQuery, setGroupQuery] = useState('')
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
+  const [outputDirectory, setOutputDirectory] = useState('')
+  const [outputName, setOutputName] = useState('微信群聊归档')
+  const [datePreset, setDatePreset] = useState<DatePreset>('all')
+  const [customStartDate, setCustomStartDate] = useState('')
+  const [customEndDate, setCustomEndDate] = useState('')
+  const [selectedKinds, setSelectedKinds] = useState<ExportMessageKind[]>(
+    DEFAULT_KINDS.map((item) => item.id)
+  )
+  const [includeMedia, setIncludeMedia] = useState(true)
+  const [zipOutput, setZipOutput] = useState(false)
+
+  const [cleaningEnabled, setCleaningEnabled] = useState(true)
+  const [cleaningTopicsInput, setCleaningTopicsInput] = useState(DEFAULT_TOPICS_TEXT)
+  const [cleaningExcludeInput, setCleaningExcludeInput] = useState(DEFAULT_EXCLUDE_TEXT)
+  const [sameSenderContextOnly, setSameSenderContextOnly] = useState(true)
+  const [cleaningOnlyMatched, setCleaningOnlyMatched] = useState(false)
+
+  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [exportProgress, setExportProgress] = useState<ExportJobProgress | null>(null)
+  const [lastExportPath, setLastExportPath] = useState('')
+
   const [updateInfo, setUpdateInfo] = useState<LuckyUpdateInfo | null>(null)
   const [updateProgress, setUpdateProgress] = useState<LuckyUpdateProgress | null>(null)
   const [updatingApp, setUpdatingApp] = useState(false)
-  const [ocrCap, setOcrCap] = useState<LuckyOcrCapability | null>(null)
-  const [dataset, setDataset] = useState<LuckyDatasetSummary | null>(null)
-  const [workspaceState, setWorkspaceState] = useState<LuckyWorkspaceState | null>(null)
-  const [importing, setImporting] = useState(false)
-  const [banner, setBanner] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(
-    null
-  )
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('search')
-  const [query, setQuery] = useState('电梯')
-  const [enableSynonyms, setEnableSynonyms] = useState(true)
-  const [customKeywordsText, setCustomKeywordsText] = useState('')
-  const [excludeKeywordsText, setExcludeKeywordsText] = useState(() =>
-    DEFAULT_EXCLUDE_KEYWORDS.join(', ')
-  )
-  const [includeContext, setIncludeContext] = useState(true)
-  const [sameSenderContextOnly, setSameSenderContextOnly] = useState(true)
-  const [hidePosterImages, setHidePosterImages] = useState(true)
-  const [conversationId, setConversationId] = useState('all')
-  const [sender, setSender] = useState('all')
-  const [category, setCategory] = useState('all')
-  const [mediaKind, setMediaKind] = useState<'all' | 'text' | 'image' | 'video' | 'voice' | 'file'>(
-    'all'
-  )
-  const [relevanceFilter, setRelevanceFilter] = useState<'all' | RelevanceMark>('all')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
+  async function refreshImageKeyStatus(): Promise<void> {
+    if (!window.api) return
+    const [cfg, status] = await Promise.all([
+      window.api.getImageKeyConfig(),
+      window.api.getImageDecryptionStatus().catch(() => null)
+    ])
+    if (cfg.xorKey) setImageXorKey(cfg.xorKey)
+    if (cfg.aesKey) setImageAesKey(cfg.aesKey)
+    setImageKeyConfigured(Boolean(cfg.configured || status?.configured))
+    if (status) setImageStatus(status)
+  }
 
-  const [searchResult, setSearchResult] = useState<LuckySearchResult | null>(null)
-  const [allChatResult, setAllChatResult] = useState<LuckySearchResult | null>(null)
-  const [selectedHitId, setSelectedHitId] = useState<string>('')
-  const [candidateDetail, setCandidateDetail] = useState<LuckyCandidateDetail | null>(null)
-
-  const [ocrProgress, setOcrProgress] = useState<LuckyOcrProgress | null>(null)
-
-  const [mediaEntries, setMediaEntries] = useState<MediaGalleryEntry[]>([])
-  const [imageFilterMode, setImageFilterMode] = useState<ImageFilterMode>('visible')
-  const [imageKeyword, setImageKeyword] = useState('')
-  const [selectedMediaIds, setSelectedMediaIds] = useState<Set<string>>(new Set())
-
-  const [lightbox, setLightbox] = useState<{
-    src: string
-    caption: string
-    ocrText?: string
-  } | null>(null)
-  const [showAbout, setShowAbout] = useState(false)
-  const [showExportModal, setShowExportModal] = useState(false)
-  const [exportDir, setExportDir] = useState('')
-  const [exportTitle, setExportTitle] = useState('')
-  const [excludeHiddenOnExport, setExcludeHiddenOnExport] = useState(false)
-  const [excludeTrashedOnExport, setExcludeTrashedOnExport] = useState(true)
-  const [exporting, setExporting] = useState(false)
-  const [lastExportPath, setLastExportPath] = useState('')
-  const [newCategoryName, setNewCategoryName] = useState('')
+  async function silentCheckUpdate(): Promise<void> {
+    if (!window.api) return
+    try {
+      const info = await window.api.checkUpdate()
+      setUpdateInfo(info)
+    } catch {
+      // ignore offline update check failures silently
+    }
+  }
 
   useEffect(() => {
-    window.api.getAppInfo().then((info: { version?: string }) => {
-      if (info?.version) setAppVersion(info.version)
+    document.title = APP_BRAND_NAME
+    if (!window.api) return
+
+    void window.api.getAppInfo().then((info) => {
+      setAppInfo(info)
     })
-    window.api.getOcrCapability().then((cap: LuckyOcrCapability) => setOcrCap(cap))
-    // Silent background update check: only shows button in About when a newer version exists
-    window.api
-      .checkUpdate()
-      .then((info: LuckyUpdateInfo) => {
-        if (info) setUpdateInfo(info)
-      })
-      .catch(() => undefined)
-    const unsubscribe = window.api.onOcrProgress((progress: LuckyOcrProgress) => {
-      setOcrProgress(progress)
+
+    void refreshImageKeyStatus()
+    void silentCheckUpdate()
+
+    void window.api.getDefaultRoots().then(async ({ savedRoot, roots }) => {
+      const initial = savedRoot || roots[0] || ''
+      if (initial) {
+        setScanPath(initial)
+        await handleDiscoverAccounts(initial)
+      }
     })
-    const unsubscribeUpdate = window.api.onUpdateProgress((progress: LuckyUpdateProgress) => {
+
+    const offKeyStatus = window.api.onDbKeyStatus(({ message }) => {
+      setStatusMessage(message)
+    })
+    const offImageKeyStatus = window.api.onImageKeyStatus(({ message }) => {
+      setStatusMessage(message)
+    })
+    const offExportProgress = window.api.onExportProgress((progress) => {
+      setExportProgress(progress)
+      if (progress.outputPath) {
+        setLastExportPath(progress.outputPath)
+      }
+      if (
+        progress.phase === 'completed' ||
+        progress.phase === 'cancelled' ||
+        progress.phase === 'failed'
+      ) {
+        setActiveJobId(null)
+      }
+    })
+    const offUpdateProgress = window.api.onUpdateProgress((progress) => {
       setUpdateProgress(progress)
       if (progress.stage === 'error') {
         setUpdatingApp(false)
       }
     })
+
     return () => {
-      unsubscribe()
-      unsubscribeUpdate()
+      offKeyStatus()
+      offImageKeyStatus()
+      offExportProgress()
+      offUpdateProgress()
     }
   }, [])
 
-  const customKeywords = useMemo(
-    () =>
-      customKeywordsText
-        .split(/[\s,，、]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    [customKeywordsText]
-  )
-
-  const excludeKeywords = useMemo(
-    () =>
-      excludeKeywordsText
-        .split(/[\s,，、]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    [excludeKeywordsText]
-  )
-
-  const allCategories = useMemo(
-    () => [...DEFAULT_EVIDENCE_CATEGORIES, ...(workspaceState?.customCategories || [])],
-    [workspaceState]
-  )
-
-  const runSearch = useCallback(async () => {
-    if (!dataset) return
-    const res = await window.api.search({
-      query,
-      enableSynonyms,
-      customKeywords,
-      excludeKeywords,
-      conversationId,
-      sender,
-      category,
-      mediaKind,
-      relevance: relevanceFilter,
-      startDate: startDate || undefined,
-      endDate: endDate || undefined,
-      includeContext,
-      sameSenderContextOnly,
-      hidePosterImages
-    })
-    if (res.success && res.result) {
-      setSearchResult(res.result)
-      if (res.state) setWorkspaceState(res.state)
-    }
-  }, [
-    dataset,
-    query,
-    enableSynonyms,
-    customKeywords,
-    conversationId,
-    sender,
-    category,
-    mediaKind,
-    relevanceFilter,
-    startDate,
-    endDate,
-    includeContext,
-    excludeKeywords,
-    sameSenderContextOnly,
-    hidePosterImages
-  ])
-
-  const loadAllChat = useCallback(async () => {
-    if (!dataset) return
-    const res = await window.api.search({
-      query: '',
-      conversationId,
-      sender,
-      startDate: startDate || undefined,
-      endDate: endDate || undefined,
-      includeContext: false,
-      includeHidden: true,
-      includeTrashed: false
-    })
-    if (res.success && res.result) {
-      setAllChatResult(res.result)
-    }
-  }, [dataset, conversationId, sender, startDate, endDate])
-
-  const loadMediaGallery = useCallback(async () => {
-    if (!dataset) return
-    const res = await window.api.getAllMedia()
-    if (res.success) {
-      setMediaEntries(res.items || [])
-      if (res.state) setWorkspaceState(res.state)
-    }
-  }, [dataset])
-
-  useEffect(() => {
-    void runSearch()
-  }, [runSearch])
-
-  useEffect(() => {
-    if (activeTab === 'all') void loadAllChat()
-    if (activeTab === 'images') void loadMediaGallery()
-  }, [activeTab, loadAllChat, loadMediaGallery])
-
-  const openCandidateDetail = useCallback(
-    async (messageId: string) => {
-      setSelectedHitId(messageId)
-      const res = await window.api.getCandidateDetail({
-        messageId,
-        activeQuery: query,
-        enableSynonyms
-      })
-      if (res.success && res.detail) {
-        setCandidateDetail(res.detail)
-      }
-    },
-    [query, enableSynonyms]
-  )
-
-  const handleImport = async (mode: 'dir' | 'json'): Promise<void> => {
-    setBanner(null)
-    const picked =
-      mode === 'dir'
-        ? await window.api.selectImportDirectory()
-        : await window.api.selectImportJson()
-    if (picked.canceled || !picked.path) return
-
-    setImporting(true)
+  async function handleDiscoverAccounts(pathInput: string): Promise<void> {
+    if (!window.api || !pathInput.trim()) return
+    setErrorMessage('')
+    setBusyAction('discover')
     try {
-      const res = await window.api.importPath(picked.path)
-      if (!res.success || !res.summary) {
-        setBanner({
-          type: 'error',
-          text: res.error || '导入失败，请确认选择了 TraceMemo 导出目录或 JSON 文件。'
-        })
+      const res = await window.api.discoverAccounts(pathInput.trim())
+      if (!res.success) {
+        setAccounts([])
+        setErrorMessage(res.error || '未在该目录下发现微信账号数据（db_storage）')
         return
       }
-      setDataset(res.summary)
-      setWorkspaceState(res.state || null)
-      setExportTitle(res.summary.name)
-      setSelectedHitId('')
-      setCandidateDetail(null)
-      setSelectedMediaIds(new Set())
-      setBanner({
-        type: 'success',
-        text: `已只读导入「${res.summary.name}」：共 ${res.summary.messageCount} 条消息、${res.summary.imageCount} 张图片（重复 ${res.summary.duplicateImageCount} 张）。原始文件未做任何修改。`
-      })
+      setAccounts(res.accounts)
+      if (res.accounts.length > 0) {
+        const first = res.accounts[0]
+        setSelectedAccountRoot(first.accountRoot)
+        const saved = await window.api.getSavedDbKey(first.accountRoot)
+        if (saved.success && saved.key) {
+          setDbKey(saved.key)
+          setStatusMessage('已自动加载本机安全存储的数据库密钥')
+        }
+      }
     } finally {
-      setImporting(false)
+      setBusyAction(null)
     }
   }
 
-  const handleRunOcr = async (): Promise<void> => {
-    if (!dataset) return
-    setBanner({
-      type: 'info',
-      text: '正在使用 Windows 本地系统 OCR 识别图片文字（纯离线，不上传任何图片）…'
-    })
-    const res = await window.api.runOcr()
-    if (res.success && res.summary) {
-      setDataset(res.summary)
-      const p = res.progress
-      setBanner({
-        type: 'success',
-        text: `本地 OCR 完成：已处理 ${p.processed}/${p.total} 张图片（识别出文字 ${p.succeeded} 张，无文字 ${p.empty} 张，命中缓存 ${p.cached} 张，失败 ${p.failed} 张）。`
-      })
-      void runSearch()
-      void loadMediaGallery()
-      if (selectedHitId) void openCandidateDetail(selectedHitId)
+  async function handleBrowseDbDir(): Promise<void> {
+    if (!window.api) return
+    const res = await window.api.selectDbDirectory()
+    if (!res.canceled && res.path) {
+      setScanPath(res.path)
+      await handleDiscoverAccounts(res.path)
+    }
+  }
+
+  async function handleSelectAccount(accountRoot: string): Promise<void> {
+    setSelectedAccountRoot(accountRoot)
+    setErrorMessage('')
+    if (!window.api) return
+    const saved = await window.api.getSavedDbKey(accountRoot)
+    if (saved.success && saved.key) {
+      setDbKey(saved.key)
+      setStatusMessage('已加载该账号已保存的密钥')
     } else {
-      setBanner({ type: 'error', text: res.error || '本地 OCR 执行失败' })
+      setDbKey('')
     }
   }
 
-  const handleMediaAction = async (mediaIds: string[], status: MediaReviewStatus): Promise<void> => {
-    if (mediaIds.length === 0) return
-    const res = await window.api.updateMediaStatus({ mediaIds, status })
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      setSelectedMediaIds(new Set())
-      void loadMediaGallery()
-      void runSearch()
-      if (selectedHitId) void openCandidateDetail(selectedHitId)
+  async function handleAutoGetDbKey(): Promise<void> {
+    if (!window.api) return
+    const targetRoot = selectedAccountRoot || scanPath.trim()
+    if (!targetRoot) {
+      setErrorMessage('请先选择微信账号目录')
+      return
+    }
+    setErrorMessage('')
+    setStatusMessage('正在尝试从本机运行中的 PC 微信提取数据库密钥…')
+    setBusyAction('key')
+    try {
+      const res = await window.api.autoGetDbKey(targetRoot, { save: true })
+      if (!res.success || !res.key) {
+        setErrorMessage(res.error || '未能自动提取数据库密钥，请确认 PC 微信已登录或手动粘贴 64 位密钥')
+        return
+      }
+      setDbKey(res.key)
+      setStatusMessage('数据库密钥提取成功并已验证匹配当前账号')
+    } finally {
+      setBusyAction(null)
     }
   }
 
-  const handleRestoreAll = async (targetStatus: 'hidden' | 'trashed'): Promise<void> => {
-    const res = await window.api.restoreAllMedia({ targetStatus })
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      void loadMediaGallery()
-      void runSearch()
+  async function handlePasteKey(): Promise<void> {
+    if (!window.api) return
+    const res = await window.api.readClipboardDbKey()
+    if (res.valid && res.key) {
+      setDbKey(res.key)
+      setErrorMessage('')
+      setStatusMessage('已从剪贴板读取 64 位十六进制密钥')
+    } else {
+      setErrorMessage('剪贴板中未检测到有效的 64 位十六进制密钥')
     }
   }
 
-  const handleMarkRelevance = async (messageId: string, mark: RelevanceMark): Promise<void> => {
-    const res = await window.api.markRelevance({ messageIds: [messageId], mark })
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      void runSearch()
-      if (selectedHitId === messageId) void openCandidateDetail(messageId)
+  async function handleSaveImageKeys(): Promise<void> {
+    if (!window.api) return
+    const res = await window.api.saveImageKeyConfig({
+      resourceRoot: selectedAccountRoot || scanPath.trim(),
+      xorKey: imageXorKey.trim(),
+      aesKey: imageAesKey.trim()
+    })
+    if (res.success) {
+      await refreshImageKeyStatus()
+      setStatusMessage('图片解密密钥已保存（导出离线 HTML 将自动解密图片）')
+      setErrorMessage('')
+    } else {
+      setErrorMessage(res.error || '保存图片密钥失败，请先连接微信数据库后再保存')
     }
   }
 
-  const handleToggleCategory = async (
-    messageId: string,
-    currentCategories: string[],
-    catName: string
-  ): Promise<void> => {
-    const next = currentCategories.includes(catName)
-      ? currentCategories.filter((c) => c !== catName)
-      : [...currentCategories, catName]
-    const res = await window.api.setCategories({ messageIds: [messageId], categories: next })
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      void runSearch()
-      if (selectedHitId === messageId) void openCandidateDetail(messageId)
-    }
-  }
-
-  useEffect(() => {
-    if (!showAbout) return
-    window.api
-      .checkUpdate()
-      .then((info: LuckyUpdateInfo) => {
-        if (info) setUpdateInfo(info)
+  async function handleAutoGetImageKey(): Promise<void> {
+    if (!window.api) return
+    setBusyAction('image-key')
+    setErrorMessage('')
+    setStatusMessage('正在从本机运行中的 PC 微信自动提取图片解密密钥…')
+    try {
+      const res = await window.api.autoGetImageKey({
+        save: true,
+        accountRoot: selectedAccountRoot || scanPath.trim()
       })
-      .catch(() => undefined)
-  }, [showAbout])
+      if (!res.success) {
+        setErrorMessage(
+          res.error || '自动获取图片密钥失败：请确认 PC 微信已在登录状态，并在微信中任意点开一张图片后重试'
+        )
+        return
+      }
+      if (res.xorKey !== undefined) {
+        setImageXorKey(`0x${res.xorKey.toString(16).padStart(2, '0')}`)
+      }
+      if (res.aesKey) setImageAesKey(res.aesKey)
+      await refreshImageKeyStatus()
+      if (res.saved) {
+        setImageKeyConfigured(true)
+        setStatusMessage('图片解密密钥获取成功！导出离线 HTML 时将自动解密图片并执行三层海报清洗')
+      } else {
+        setStatusMessage('已提取到图片解密密钥，连接数据库后将自动生效')
+      }
+    } finally {
+      setBusyAction(null)
+    }
+  }
 
-  const handleInstallUpdate = async (): Promise<void> => {
-    if (!updateInfo?.hasUpdate || updatingApp) return
+  async function handleConnect(): Promise<void> {
+    if (!window.api) return
+    const targetRoot = selectedAccountRoot || scanPath.trim()
+    if (!targetRoot) {
+      setErrorMessage('请先选择包含 db_storage 的微信账号目录')
+      return
+    }
+    if (!dbKey.trim()) {
+      setErrorMessage('请先获取或输入 64 位数据库密钥')
+      return
+    }
+    setErrorMessage('')
+    setBusyAction('connect')
+    setStatusMessage('正在以只读模式打开微信本地数据库…')
+    try {
+      const initRes = await window.api.initDb(dbKey.trim(), targetRoot)
+      if (!initRes.success) {
+        setErrorMessage(initRes.error || '连接微信本地数据库失败')
+        return
+      }
+      await window.api.saveDbKey(targetRoot, dbKey.trim())
+
+      // If user extracted image keys on Step 1 before connecting DB, persist them now that wxid is identified.
+      if (imageXorKey.trim() && imageAesKey.trim()) {
+        await window.api.saveImageKeyConfig({
+          resourceRoot: initRes.accountRoot || targetRoot,
+          xorKey: imageXorKey.trim(),
+          aesKey: imageAesKey.trim()
+        })
+      }
+
+      await refreshImageKeyStatus()
+      const groupRes = await window.api.getGroupChats()
+      if (!groupRes.success) {
+        setErrorMessage(groupRes.error || '读取微信群聊列表失败')
+        return
+      }
+      setGroups(groupRes.groups)
+      setSelectedGroupIds(groupRes.groups.slice(0, 1).map((item) => item.userMd5))
+      setStatusMessage(`已直连只读加载 ${groupRes.groups.length} 个微信群聊`)
+      setStep('export')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const filteredGroups = useMemo(() => {
+    const q = groupQuery.trim().toLowerCase()
+    if (!q) return groups
+    return groups.filter(
+      (group) =>
+        group.name.toLowerCase().includes(q) ||
+        (group.remark || '').toLowerCase().includes(q) ||
+        group.userMd5.toLowerCase().includes(q)
+    )
+  }, [groups, groupQuery])
+
+  function toggleGroup(id: string): void {
+    setSelectedGroupIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    )
+  }
+
+  function toggleKind(kind: ExportMessageKind): void {
+    setSelectedKinds((prev) =>
+      prev.includes(kind) ? prev.filter((item) => item !== kind) : [...prev, kind]
+    )
+  }
+
+  async function handleChooseExportDir(): Promise<void> {
+    if (!window.api) return
+    const res = await window.api.selectExportDirectory()
+    if (!res.canceled && res.path) {
+      setOutputDirectory(res.path)
+    }
+  }
+
+  async function handleStartExport(): Promise<void> {
+    if (!window.api) return
+    const targets = groups
+      .filter((group) => selectedGroupIds.includes(group.userMd5))
+      .map((group) => ({
+        userMd5: group.userMd5,
+        name: group.name,
+        type: 'group' as const
+      }))
+
+    if (!targets.length) {
+      setErrorMessage('请至少勾选一个微信群聊')
+      return
+    }
+    if (!selectedKinds.length) {
+      setErrorMessage('请至少勾选一种消息类型')
+      return
+    }
+
+    const { startTime, endTime } = computeTimeRange(datePreset, customStartDate, customEndDate)
+    if (startTime && endTime && startTime > endTime) {
+      setErrorMessage('开始日期不能晚于结束日期')
+      return
+    }
+
+    const topics = parseKeywordsInput(cleaningTopicsInput)
+    const excludeKeywords = parseKeywordsInput(cleaningExcludeInput)
+    setErrorMessage('')
+    const jobId = `miya-${Date.now()}`
+    setActiveJobId(jobId)
+    setLastExportPath('')
+    setExportProgress({
+      jobId,
+      phase: 'reading',
+      processed: 0,
+      percent: 5
+    })
+
+    const res = await window.api.startExport({
+      jobId,
+      scope: targets.length > 5 ? 'all' : 'selected',
+      allContactTypes: ['group'],
+      targets,
+      format: 'html',
+      outputName: outputName.trim() || (targets.length === 1 ? targets[0].name : '微信群聊归档'),
+      outputDirectory: outputDirectory.trim() || undefined,
+      startTime,
+      endTime,
+      kinds: selectedKinds,
+      includeMedia,
+      includeAvatars: true,
+      zip: zipOutput,
+      cleaning: {
+        enabled: cleaningEnabled,
+        topics,
+        excludeKeywords,
+        contextWindowSec: 120,
+        sameSenderContextOnly,
+        onlyMatched: cleaningOnlyMatched
+      }
+    })
+
+    setActiveJobId(null)
+    if (!res.success) {
+      setErrorMessage(res.error || '导出离线 HTML 失败')
+      return
+    }
+    if (res.outputPath) {
+      setLastExportPath(res.outputPath)
+    }
+    setStatusMessage(`已导出 ${res.messageCount ?? 0} 条群聊消息为独立离线 HTML 网页`)
+  }
+
+  async function handleCancelExport(): Promise<void> {
+    if (!window.api || !activeJobId) return
+    await window.api.cancelExport(activeJobId)
+  }
+
+  async function handleRevealExport(): Promise<void> {
+    if (!window.api || !lastExportPath) return
+    await window.api.revealExport(lastExportPath)
+  }
+
+  async function handleOpenExportHtml(): Promise<void> {
+    if (!window.api || !lastExportPath) return
+    await window.api.openPath(lastExportPath)
+  }
+
+  async function handleInstallUpdate(): Promise<void> {
+    if (!window.api || !updateInfo?.hasUpdate) return
     setUpdatingApp(true)
     setUpdateProgress({
       stage: 'downloading',
       percent: 0,
       transferredBytes: 0,
       totalBytes: updateInfo.assetSize || 0,
-      message: '正在准备下载更新…'
+      message: '准备下载更新包…'
     })
     const res = await window.api.installUpdate(updateInfo)
     if (!res.success) {
       setUpdatingApp(false)
-      setUpdateProgress({
-        stage: 'error',
-        percent: 0,
-        transferredBytes: 0,
-        totalBytes: 0,
-        message: res.error || '自动更新失败，请稍后重试'
-      })
+      setErrorMessage(res.error || '自动更新失败')
     }
   }
 
-  const handleHideAllSenderImages = async (senderName: string): Promise<void> => {
-    const ids = mediaEntries
-      .filter((e) => e.media.kind === 'image' && e.status === 'visible' && e.sender === senderName)
-      .map((e) => e.media.mediaId)
-    if (ids.length === 0) return
-    await handleMediaAction(ids, 'hidden')
-    setBanner({
-      type: 'success',
-      text: `已隐藏「${senderName}」发出的全部 ${ids.length} 张图片（原始文件不受影响，随时可在“已隐藏”中还原）。`
-    })
-  }
-
-  const handleHideAllLikelyPosters = async (): Promise<void> => {
-    const ids = mediaEntries
-      .filter((e) => e.media.kind === 'image' && e.status === 'visible' && e.media.isLikelyPoster)
-      .map((e) => e.media.mediaId)
-    if (ids.length === 0) return
-    await handleMediaAction(ids, 'hidden')
-    setBanner({
-      type: 'success',
-      text: `已一键隐藏 ${ids.length} 张疑似宣传海报/重复模板图（随时可在“已隐藏”中核对还原）。`
-    })
-  }
-
-  const handleAddCategory = async (): Promise<void> => {
-    const trimmed = newCategoryName.trim()
-    if (!trimmed) return
-    const res = await window.api.addCustomCategory(trimmed)
-    if (res.success && res.state) {
-      setWorkspaceState(res.state)
-      setNewCategoryName('')
+  function handleOpenAbout(): void {
+    setShowAbout(true)
+    if (!updatingApp) {
+      void silentCheckUpdate()
     }
   }
-
-  const handleExportStaticHtml = async (): Promise<void> => {
-    setExporting(true)
-    try {
-      const res = await window.api.exportHtml({
-        outputRoot: exportDir || undefined,
-        title: exportTitle || dataset?.name || '证据档案',
-        activeQuery: query,
-        enableSynonyms,
-        excludeHidden: excludeHiddenOnExport,
-        excludeTrashed: excludeTrashedOnExport
-      })
-      if (res.success && res.indexPath) {
-        setLastExportPath(res.indexPath)
-        setBanner({
-          type: 'success',
-          text: `静态 HTML 证据档案已导出：${res.messageCount} 条消息、${res.exportedMediaCount} 个媒体文件。可直接双击 index.html 离线打开。`
-        })
-      } else {
-        setBanner({ type: 'error', text: res.error || '导出静态网页失败' })
-      }
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const filteredGallery = useMemo(() => {
-    const kw = imageKeyword.trim().toLowerCase()
-    return mediaEntries.filter((entry) => {
-      if (entry.media.kind !== 'image') return false
-      if (imageFilterMode === 'hidden') return entry.status === 'hidden'
-      if (imageFilterMode === 'trashed') return entry.status === 'trashed'
-      if (entry.status !== 'visible') return false
-      if (imageFilterMode === 'poster') return Boolean(entry.media.isLikelyPoster)
-      if (imageFilterMode === 'duplicate') return Boolean(entry.media.duplicateOfMediaId)
-      if (imageFilterMode === 'keyword') {
-        const term = (kw || query.trim()).toLowerCase()
-        if (!term) return true
-        const hay =
-          `${entry.content} ${entry.media.ocrText} ${entry.media.fileName} ${entry.sender}`.toLowerCase()
-        return hay.includes(term)
-      }
-      if (kw) {
-        const hay =
-          `${entry.content} ${entry.media.ocrText} ${entry.media.fileName} ${entry.sender}`.toLowerCase()
-        return hay.includes(kw)
-      }
-      return true
-    })
-  }, [mediaEntries, imageFilterMode, imageKeyword, query])
-
-  const hiddenMediaCount = useMemo(
-    () => mediaEntries.filter((e) => e.media.kind === 'image' && e.status === 'hidden').length,
-    [mediaEntries]
-  )
-  const trashedMediaCount = useMemo(
-    () => mediaEntries.filter((e) => e.media.kind === 'image' && e.status === 'trashed').length,
-    [mediaEntries]
-  )
-  const duplicateMediaCount = useMemo(
-    () =>
-      mediaEntries.filter((e) => e.media.kind === 'image' && Boolean(e.media.duplicateOfMediaId))
-        .length,
-    [mediaEntries]
-  )
-  const posterMediaCount = useMemo(
-    () =>
-      mediaEntries.filter(
-        (e) => e.media.kind === 'image' && e.status === 'visible' && Boolean(e.media.isLikelyPoster)
-      ).length,
-    [mediaEntries]
-  )
 
   return (
-    <div className="lucky-app">
+    <div className="app-shell">
       <header className="topbar">
-        <div className="brand-block">
-          <div className="brand-mark">知</div>
+        <div className="brand">
+          <img
+            className="brand-mark"
+            src={ZHIFOU_LOGO_DATA_URL}
+            alt={APP_BRAND_NAME}
+            style={{ background: 'transparent', objectFit: 'cover' }}
+          />
           <div>
-            <div className="brand-title">
-              {APP_BRAND_NAME}
-              <span className="pill-offline">纯离线 · 零 API</span>
-            </div>
-            <div className="brand-sub">
-              {dataset
-                ? `${dataset.name} · ${dataset.messageCount} 条消息 · ${dataset.existingImageCount}/${dataset.imageCount} 张本地图片 · OCR 已完成 ${dataset.ocrCompletedCount} 张`
-                : '极简 Windows 离线微信聊天与媒体证据整理工具'}
-            </div>
+            <h1 className="brand-title">{APP_BRAND_NAME}</h1>
+            <p className="brand-subtitle">直连本机 PC 微信 · 三层海报清洗 · 一步导出离线 HTML</p>
           </div>
         </div>
-
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => handleImport('dir')}
-            disabled={importing}
-          >
-            导入聊天导出目录
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => handleImport('json')}
-            disabled={importing}
-          >
-            导入 JSON 文件
-          </button>
-          {dataset && (
-            <>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => (ocrProgress?.running ? window.api.cancelOcr() : handleRunOcr())}
-              >
-                {ocrProgress?.running
-                  ? `停止 OCR (${ocrProgress.processed}/${ocrProgress.total})`
-                  : '本地 OCR 识别图片'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setLastExportPath('')
-                  setShowExportModal(true)
-                }}
-              >
-                导出静态网页
-              </button>
-            </>
+        <div className="topbar-right">
+          <div className="step-pills" aria-label="工作流步骤">
+            <span className={`step-pill ${step === 'connect' ? 'active' : ''}`}>
+              1. 直连本机微信
+            </span>
+            <span className={`step-pill ${step === 'export' ? 'active' : ''}`}>
+              2. 选群清洗与导出 HTML
+            </span>
+          </div>
+          {step === 'export' && (
+            <button className="btn" type="button" onClick={() => setStep('connect')}>
+              切换账号
+            </button>
           )}
-          <button type="button" className="btn btn-ghost" onClick={() => setShowAbout(true)}>
-            关于
+          <button
+            className="btn about-trigger"
+            type="button"
+            onClick={handleOpenAbout}
+          >
+            <span>关于</span>
+            {updateInfo?.hasUpdate && <span className="update-dot" aria-label="有可用更新" />}
           </button>
         </div>
       </header>
 
-      {banner && (
-        <div className={`banner banner-${banner.type}`}>
-          <span>{banner.text}</span>
-          <button type="button" className="btn-close" onClick={() => setBanner(null)}>
-            ×
-          </button>
+      {errorMessage && (
+        <div className="alert alert-error" role="alert">
+          {errorMessage}
+        </div>
+      )}
+      {statusMessage && !errorMessage && (
+        <div className="alert alert-info" role="status">
+          {statusMessage}
         </div>
       )}
 
-      {!dataset ? (
-        <main className="welcome-wrap">
-          <section className="welcome-card">
-            <h1>{APP_BRAND_NAME}</h1>
-            <p className="welcome-lead">
-              无需联网、无需配置 AI 模型或 API Key、不上传任何隐私数据。直接导入 TraceMemo 导出的聊天目录或 JSON 文件，秒级定位「电梯」等关键聊天、图片与 OCR 文字，完成无损清洗并导出独立静态网页档案。
-            </p>
-
-            <div className="welcome-steps">
-              <div className="step-item">
-                <span className="step-num">1</span>
-                <div>
-                  <strong>导入 TraceMemo 导出数据</strong>
-                  <p>支持导出目录（data/export-data.js + media）与 JSON 文件，严格只读不修改源文件。</p>
-                </div>
-              </div>
-              <div className="step-item">
-                <span className="step-num">2</span>
-                <div>
-                  <strong>关键词 + 本地 OCR 关联检索</strong>
-                  <p>输入「电梯」，自动覆盖正文、图片 OCR 文字、文件名、同一消息附件与前后上下文，逐条标注命中原因。</p>
-                </div>
-              </div>
-              <div className="step-item">
-                <span className="step-num">3</span>
-                <div>
-                  <strong>无损图片清洗与静态 HTML 导出</strong>
-                  <p>支持隐藏、回收站、还原、重复图识别与证据分类，导出双击即开的独立离线网页档案。</p>
-                </div>
-              </div>
+      <main className="content-area">
+        {step === 'connect' ? (
+          <section className="card connect-card">
+            <div>
+              <h2 className="section-title">第 1 步：直连本机 PC 微信（严格只读）</h2>
+              <p className="section-desc">
+                无需先安装其他软件。确认微信数据目录（含 db_storage）并一键获取数据库密钥，即可直接读取群聊并导出离线网页。
+              </p>
             </div>
 
-            <div className="welcome-cta">
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                onClick={() => handleImport('dir')}
-                disabled={importing}
-              >
-                {importing ? '正在解析数据…' : '选择 TraceMemo 导出目录'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-lg"
-                onClick={() => handleImport('json')}
-                disabled={importing}
-              >
-                选择 JSON 文件导入
-              </button>
-            </div>
-
-            {ocrCap && (
-              <div className={`ocr-status ${ocrCap.chineseReady ? 'ready' : 'warn'}`}>
-                <strong>本地 OCR 状态：</strong>
-                <span>{ocrCap.message}</span>
-              </div>
-            )}
-          </section>
-        </main>
-      ) : (
-        <main className="workspace">
-          <nav className="workspace-tabs">
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === 'search' ? 'active' : ''}`}
-              onClick={() => setActiveTab('search')}
-            >
-              候选检索与证据 ({searchResult?.directHitCount ?? 0} 直接命中 /{' '}
-              {searchResult?.contextHitCount ?? 0} 上下文)
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === 'images' ? 'active' : ''}`}
-              onClick={() => setActiveTab('images')}
-            >
-              图片筛选与清洗 ({dataset.imageCount} 张 · 重复 {duplicateMediaCount} · 隐藏{' '}
-              {hiddenMediaCount} · 回收站 {trashedMediaCount})
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === 'all' ? 'active' : ''}`}
-              onClick={() => setActiveTab('all')}
-            >
-              全部聊天记录 ({dataset.messageCount})
-            </button>
-          </nav>
-
-          {activeTab === 'search' && (
-            <section className="search-workspace">
-              <div className="filter-panel">
-                <div className="search-bar-row">
-                  <input
-                    className="search-input"
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="输入关键词，例如：电梯（空格或逗号分隔多个关键词）"
-                  />
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={enableSynonyms}
-                      onChange={(e) => setEnableSynonyms(e.target.checked)}
-                    />
-                    电梯同义词扩展
-                  </label>
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={includeContext}
-                      onChange={(e) => setIncludeContext(e.target.checked)}
-                    />
-                    包含前后上下文
-                  </label>
-                  <input
-                    className="custom-kw-input"
-                    type="text"
-                    value={customKeywordsText}
-                    onChange={(e) => setCustomKeywordsText(e.target.value)}
-                    placeholder="自定义扩展词（逗号分隔）"
-                  />
-                </div>
-                <div className="search-bar-row" style={{ marginTop: 8 }}>
-                  <input
-                    className="custom-kw-input"
-                    style={{ flex: 1 }}
-                    type="text"
-                    value={excludeKeywordsText}
-                    onChange={(e) => setExcludeKeywordsText(e.target.value)}
-                    placeholder="排除词黑名单（逗号分隔，如：文明养犬, 文明停车, 温馨提示）"
-                  />
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={sameSenderContextOnly}
-                      onChange={(e) => setSameSenderContextOnly(e.target.checked)}
-                    />
-                    仅同发送人 2 分钟强关联
-                  </label>
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={hidePosterImages}
-                      onChange={(e) => setHidePosterImages(e.target.checked)}
-                    />
-                    自动过滤疑似宣传海报
-                  </label>
-                  {(searchResult?.filteredPosterCount || 0) > 0 && (
-                    <button
-                      type="button"
-                      className="cat-chip"
-                      onClick={() => {
-                        setActiveTab('images')
-                        setImageFilterMode('poster')
-                      }}
-                    >
-                      已自动过滤 {searchResult?.filteredPosterCount} 张疑似海报（核对）
-                    </button>
-                  )}
-                </div>
-
-                <div className="filter-controls-row">
-                  <select value={conversationId} onChange={(e) => setConversationId(e.target.value)}>
-                    <option value="all">全部群聊 ({dataset.conversationCount})</option>
-                    {dataset.conversations.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.messageCount})
-                      </option>
-                    ))}
-                  </select>
-                  <select value={sender} onChange={(e) => setSender(e.target.value)}>
-                    <option value="all">全部发送人 ({dataset.senders.length})</option>
-                    {dataset.senders.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={mediaKind}
-                    onChange={(e) =>
-                      setMediaKind(
-                        e.target.value as 'all' | 'text' | 'image' | 'video' | 'voice' | 'file'
-                      )
-                    }
-                  >
-                    <option value="all">全部媒体类型</option>
-                    <option value="text">纯文字</option>
-                    <option value="image">图片</option>
-                    <option value="video">视频</option>
-                    <option value="voice">语音</option>
-                    <option value="file">文件</option>
-                  </select>
-                  <select
-                    value={relevanceFilter}
-                    onChange={(e) => setRelevanceFilter(e.target.value as 'all' | RelevanceMark)}
-                  >
-                    <option value="all">全部审阅状态</option>
-                    <option value="relevant">已标记相关</option>
-                    <option value="irrelevant">已标记无关</option>
-                    <option value="unreviewed">未审阅</option>
-                  </select>
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    title="开始日期"
-                  />
-                  <span className="muted">至</span>
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    title="结束日期"
-                  />
-                </div>
-
-                <div className="category-bar">
-                  <button
-                    type="button"
-                    className={`cat-chip ${category === 'all' ? 'active' : ''}`}
-                    onClick={() => setCategory('all')}
-                  >
-                    全部分类
-                  </button>
-                  {allCategories.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className={`cat-chip ${category === cat ? 'active' : ''}`}
-                      onClick={() => setCategory(cat)}
-                    >
-                      {cat} <span>({searchResult?.categoryCounts[cat] ?? 0})</span>
-                    </button>
-                  ))}
-                  <div className="add-cat-inline">
-                    <input
-                      type="text"
-                      value={newCategoryName}
-                      onChange={(e) => setNewCategoryName(e.target.value)}
-                      placeholder="新增分类"
-                    />
-                    <button type="button" className="btn btn-sm" onClick={handleAddCategory}>
-                      +
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="split-pane">
-                <div className="hit-list">
-                  {(!searchResult || searchResult.hits.length === 0) && (
-                    <div className="empty-hint">
-                      没有匹配的候选记录。可尝试缩短关键词、开启“电梯同义词扩展”或先执行“本地 OCR 识别图片”。
-                    </div>
-                  )}
-                  {(searchResult?.hits || []).slice(0, 300).map((hit: LuckySearchHit) => (
-                    <article
-                      key={hit.message.id}
-                      className={`hit-card ${hit.isContextOnly ? 'context-card' : ''} ${
-                        selectedHitId === hit.message.id ? 'selected' : ''
-                      }`}
-                      onClick={() => openCandidateDetail(hit.message.id)}
-                    >
-                      <div className="hit-card-head">
-                        <div>
-                          <strong>{hit.message.sender}</strong>
-                          <span className="muted"> · {hit.message.datetime}</span>
-                          <span className="muted"> · {hit.message.conversationName}</span>
-                          <span className="muted"> · #{hit.message.archiveIndex + 1}</span>
-                        </div>
-                        <div className="badge-group">
-                          {hit.reasons.map((r) => (
-                            <span
-                              key={r}
-                              className={`reason-badge reason-${
-                                r === 'OCR 命中' ? 'ocr' : r === '上下文关联' ? 'ctx' : 'hit'
-                              }`}
-                            >
-                              {r}
-                            </span>
-                          ))}
-                          {hit.relevance === 'relevant' && (
-                            <span className="reason-badge reason-rel">已标相关</span>
-                          )}
-                          {hit.relevance === 'irrelevant' && (
-                            <span className="reason-badge reason-irrel">已标无关</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {hit.message.content && (
-                        <div className="hit-content">
-                          {highlightText(hit.message.content, searchResult?.effectiveTerms || [])}
-                        </div>
-                      )}
-
-                      {hit.message.media && hit.message.media.kind === 'image' && (
-                        <div className="hit-media-preview">
-                          <LocalImageThumb
-                            filePath={hit.message.media.absolutePath}
-                            alt={hit.message.media.fileName}
-                            className="thumb-sm"
-                          />
-                          <div className="hit-media-info">
-                            <div className="muted">{hit.message.media.fileName}</div>
-                            {hit.message.media.ocrText ? (
-                              <div className="ocr-snippet">
-                                OCR：
-                                {highlightText(
-                                  hit.message.media.ocrText.slice(0, 120),
-                                  searchResult?.effectiveTerms || []
-                                )}
-                              </div>
-                            ) : (
-                              <div className="muted">
-                                {hit.message.media.ocrStatus === 'pending'
-                                  ? '待本地 OCR 识别'
-                                  : '图片未识别出文字（不会伪造视觉识别结果）'}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="hit-card-foot" onClick={(e) => e.stopPropagation()}>
-                        <div className="badge-group">
-                          {hit.categories.map((c) => (
-                            <span key={c} className="cat-tag">
-                              {c}
-                            </span>
-                          ))}
-                        </div>
-                        <div className="quick-actions">
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            onClick={() =>
-                              handleMarkRelevance(
-                                hit.message.id,
-                                hit.relevance === 'relevant' ? 'unreviewed' : 'relevant'
-                              )
-                            }
-                          >
-                            {hit.relevance === 'relevant' ? '取消相关' : '标记相关'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            onClick={() =>
-                              handleMarkRelevance(
-                                hit.message.id,
-                                hit.relevance === 'irrelevant' ? 'unreviewed' : 'irrelevant'
-                              )
-                            }
-                          >
-                            {hit.relevance === 'irrelevant' ? '取消无关' : '标记无关'}
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-
-                <aside className="detail-drawer">
-                  {!candidateDetail ? (
-                    <div className="empty-hint">
-                      点击左侧任意候选记录，展开该条原文、关联图片、本地 OCR 文字、原始文件路径及前后聊天上下文。
-                    </div>
-                  ) : (
-                    <div className="detail-body">
-                      <div className="detail-section">
-                        <div className="detail-title">
-                          <strong>候选记录详情 #{candidateDetail.target.archiveIndex + 1}</strong>
-                          <span className="muted">ID: {candidateDetail.target.id}</span>
-                        </div>
-                        <div className="muted">
-                          {candidateDetail.target.sender} · {candidateDetail.target.datetime} ·{' '}
-                          {candidateDetail.target.conversationName}
-                        </div>
-                        <div className="badge-group" style={{ marginTop: 6 }}>
-                          {candidateDetail.targetReasons.map((r) => (
-                            <span key={r} className="reason-badge reason-hit">
-                              {r}
-                            </span>
-                          ))}
-                        </div>
-                        <div className="detail-text">
-                          {candidateDetail.target.content || '（无文字正文，参见下方附件）'}
-                        </div>
-
-                        <div className="cat-assign-row">
-                          <span className="muted">证据分类：</span>
-                          {allCategories.map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              className={`cat-chip-sm ${
-                                candidateDetail.categories.includes(c) ? 'active' : ''
-                              }`}
-                              onClick={() =>
-                                handleToggleCategory(
-                                  candidateDetail.target.id,
-                                  candidateDetail.categories,
-                                  c
-                                )
-                              }
-                            >
-                              {c}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="detail-section">
-                        <h3>关联图片与原始文件 ({candidateDetail.relatedMedia.length})</h3>
-                        {candidateDetail.relatedMedia.length === 0 ? (
-                          <div className="muted">该记录及上下文窗口内无关联图片或文件。</div>
-                        ) : (
-                          <div className="related-media-list">
-                            {candidateDetail.relatedMedia.map((item) => (
-                              <div key={item.media.mediaId} className="related-media-card">
-                                <div className="hit-card-head">
-                                  <span
-                                    className={`reason-badge ${
-                                      item.relation === '同一消息附件' ? 'reason-hit' : 'reason-ctx'
-                                    }`}
-                                  >
-                                    {item.relation}
-                                  </span>
-                                  <span className="muted">
-                                    {item.sender} · {item.datetime}
-                                  </span>
-                                </div>
-                                {item.media.kind === 'image' && (
-                                  <LocalImageThumb
-                                    filePath={item.media.absolutePath}
-                                    alt={item.media.fileName}
-                                    className="thumb-md"
-                                    onClick={(src) =>
-                                      setLightbox({
-                                        src,
-                                        caption: `${item.sender} · ${item.datetime} · ${item.media.fileName}`,
-                                        ocrText: item.media.ocrText
-                                      })
-                                    }
-                                  />
-                                )}
-                                <div className="ocr-box">
-                                  <strong>本地 OCR：</strong>
-                                  {item.media.ocrText || '（未识别出文字或尚未运行 OCR）'}
-                                </div>
-                                <div className="path-row">
-                                  <span className="path-text" title={item.media.absolutePath}>
-                                    {item.media.absolutePath}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="btn-xs"
-                                    onClick={() => window.api.revealFile(item.media.absolutePath)}
-                                  >
-                                    定位原文件
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="detail-section">
-                        <h3>前后聊天上下文 ({candidateDetail.contextMessages.length} 条)</h3>
-                        <div className="context-list">
-                          {candidateDetail.contextMessages.map((ctx) => (
-                            <div
-                              key={ctx.message.id}
-                              className={`ctx-item ${ctx.relation === 'target' ? 'ctx-target' : ''}`}
-                            >
-                              <div className="ctx-meta">
-                                <strong>{ctx.message.sender}</strong>
-                                <span className="muted">
-                                  {ctx.message.datetime} · #{ctx.message.archiveIndex + 1}
-                                </span>
-                                {ctx.relation === 'target' && (
-                                  <span className="reason-badge reason-hit">当前候选</span>
-                                )}
-                              </div>
-                              <div>
-                                {ctx.message.content ||
-                                  (ctx.message.media
-                                    ? `[${ctx.message.media.kind}] ${ctx.message.media.fileName}`
-                                    : '')}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </aside>
-              </div>
-            </section>
-          )}
-
-          {activeTab === 'images' && (
-            <section className="gallery-workspace">
-              <div className="gallery-toolbar">
-                <div className="badge-group">
-                  {(
-                    [
-                      ['visible', '全部可见图片'],
-                      ['keyword', '关键词相关图片'],
-                      ['poster', `疑似宣传海报 (${posterMediaCount})`],
-                      ['duplicate', `重复文件 (${duplicateMediaCount})`],
-                      ['hidden', `已隐藏 (${hiddenMediaCount})`],
-                      ['trashed', `回收站 (${trashedMediaCount})`]
-                    ] as Array<[ImageFilterMode, string]>
-                  ).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`cat-chip ${imageFilterMode === mode ? 'active' : ''}`}
-                      onClick={() => {
-                        setImageFilterMode(mode)
-                        setSelectedMediaIds(new Set())
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
+            <div className="field">
+              <label htmlFor="db-root-input">本机微信数据目录</label>
+              <div className="row">
                 <input
-                  className="custom-kw-input"
-                  type="search"
-                  value={imageKeyword}
-                  onChange={(e) => setImageKeyword(e.target.value)}
-                  placeholder="按关键词或 OCR 筛选图片…"
+                  id="db-root-input"
+                  className="input"
+                  value={scanPath}
+                  onChange={(e) => setScanPath(e.target.value)}
+                  placeholder="例如：C:\Users\你的用户名\Documents\xwechat_files"
                 />
-
-                <div className="badge-group">
-                  {selectedMediaIds.size > 0 && (
-                    <>
-                      <span className="muted">已选 {selectedMediaIds.size} 张</span>
-                      {imageFilterMode !== 'hidden' && imageFilterMode !== 'trashed' ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleMediaAction(Array.from(selectedMediaIds), 'hidden')}
-                          >
-                            隐藏无关图片
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            onClick={() =>
-                              handleMediaAction(Array.from(selectedMediaIds), 'trashed')
-                            }
-                          >
-                            移入回收站
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => handleMediaAction(Array.from(selectedMediaIds), 'visible')}
-                        >
-                          还原选中图片
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {posterMediaCount > 0 &&
-                    (imageFilterMode === 'poster' || imageFilterMode === 'visible') && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={handleHideAllLikelyPosters}
-                      >
-                        一键隐藏全部疑似海报 ({posterMediaCount})
-                      </button>
-                    )}
-                  {(imageFilterMode === 'hidden' || imageFilterMode === 'trashed') && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => handleRestoreAll(imageFilterMode)}
-                    >
-                      全部还原
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="gallery-grid">
-                {filteredGallery.length === 0 && (
-                  <div className="empty-hint" style={{ gridColumn: '1 / -1' }}>
-                    当前视图下没有图片。所有隐藏与回收站操作均只改变应用内部状态，不会删除磁盘上的原始文件。
-                  </div>
-                )}
-                {filteredGallery.map((entry) => {
-                  const checked = selectedMediaIds.has(entry.media.mediaId)
-                  return (
-                    <div
-                      key={entry.media.mediaId}
-                      className={`gallery-card ${checked ? 'selected' : ''}`}
-                    >
-                      <div className="gallery-card-head">
-                        <label className="check-label">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              const next = new Set(selectedMediaIds)
-                              if (e.target.checked) next.add(entry.media.mediaId)
-                              else next.delete(entry.media.mediaId)
-                              setSelectedMediaIds(next)
-                            }}
-                          />
-                          <span>#{entry.archiveIndex + 1}</span>
-                        </label>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          {entry.media.isLikelyPoster && (
-                            <span
-                              className="reason-badge reason-ctx"
-                              title={entry.media.posterReason || '疑似宣传海报'}
-                            >
-                              疑似海报
-                            </span>
-                          )}
-                          {entry.media.duplicateOfMediaId && (
-                            <span className="reason-badge reason-ctx">重复文件</span>
-                          )}
-                        </div>
-                      </div>
-                      <LocalImageThumb
-                        filePath={entry.media.absolutePath}
-                        alt={entry.media.fileName}
-                        className="gallery-thumb"
-                        onClick={(src) =>
-                          setLightbox({
-                            src,
-                            caption: `${entry.sender} · ${entry.datetime} · ${entry.media.fileName}`,
-                            ocrText: entry.media.ocrText
-                          })
-                        }
-                      />
-                      <div className="gallery-meta">
-                        <strong>{entry.sender}</strong> · {entry.datetime}
-                      </div>
-                      <div className="gallery-ocr">
-                        {entry.media.ocrText || entry.content || entry.media.fileName}
-                      </div>
-                      <div className="gallery-actions">
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          onClick={() => {
-                            setActiveTab('search')
-                            void openCandidateDetail(entry.messageId)
-                          }}
-                        >
-                          看上下文
-                        </button>
-                        {entry.status === 'visible' ? (
-                          <>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              onClick={() => handleMediaAction([entry.media.mediaId], 'hidden')}
-                            >
-                              隐藏
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              title={`一键隐藏「${entry.sender}」发出的所有可见图片`}
-                              onClick={() => handleHideAllSenderImages(entry.sender)}
-                            >
-                              屏蔽此人图
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              onClick={() => handleMediaAction([entry.media.mediaId], 'trashed')}
-                            >
-                              回收站
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            onClick={() => handleMediaAction([entry.media.mediaId], 'visible')}
-                          >
-                            还原
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-          )}
-
-          {activeTab === 'all' && (
-            <section className="all-chat-workspace">
-              <div className="hit-list">
-                {(allChatResult?.hits || []).slice(0, 500).map((hit) => (
-                  <article
-                    key={hit.message.id}
-                    className="hit-card"
-                    onClick={() => {
-                      setActiveTab('search')
-                      void openCandidateDetail(hit.message.id)
-                    }}
-                  >
-                    <div className="hit-card-head">
-                      <div>
-                        <strong>{hit.message.sender}</strong>
-                        <span className="muted"> · {hit.message.datetime}</span>
-                        <span className="muted"> · {hit.message.conversationName}</span>
-                        <span className="muted"> · #{hit.message.archiveIndex + 1}</span>
-                      </div>
-                    </div>
-                    <div className="hit-content">
-                      {hit.message.content ||
-                        (hit.message.media
-                          ? `[${hit.message.media.kind}] ${hit.message.media.fileName}`
-                          : '')}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
-        </main>
-      )}
-
-      {lightbox && (
-        <div className="modal-backdrop" onClick={() => setLightbox(null)}>
-          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <strong>{lightbox.caption}</strong>
-              <button type="button" className="btn btn-sm" onClick={() => setLightbox(null)}>
-                关闭 ×
-              </button>
-            </div>
-            <img src={lightbox.src} alt={lightbox.caption} className="lightbox-img" />
-            {lightbox.ocrText && (
-              <div className="ocr-box" style={{ marginTop: 10 }}>
-                <strong>本地 OCR 识别文字：</strong>
-                {lightbox.ocrText}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {showExportModal && (
-        <div className="modal-backdrop" onClick={() => setShowExportModal(false)}>
-          <div className="dialog-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <strong>导出独立静态 HTML 证据网站</strong>
-              <button type="button" className="btn btn-sm" onClick={() => setShowExportModal(false)}>
-                关闭
-              </button>
-            </div>
-            <div className="dialog-body">
-              <label className="field-label">
-                <span>档案标题</span>
-                <input
-                  type="text"
-                  value={exportTitle}
-                  onChange={(e) => setExportTitle(e.target.value)}
-                />
-              </label>
-              <label className="field-label">
-                <span>导出位置（留空则导出至“文档/Lucky-Zhifou/导出档案”）</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="text"
-                    value={exportDir}
-                    onChange={(e) => setExportDir(e.target.value)}
-                    placeholder="默认目录"
-                    style={{ flex: 1 }}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={async () => {
-                      const picked = await window.api.selectExportDirectory()
-                      if (!picked.canceled && picked.path) setExportDir(picked.path)
-                    }}
-                  >
-                    选择目录
-                  </button>
-                </div>
-              </label>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={excludeTrashedOnExport}
-                  onChange={(e) => setExcludeTrashedOnExport(e.target.checked)}
-                />
-                导出时排除“回收站”图片（原始文件不受影响）
-              </label>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={excludeHiddenOnExport}
-                  onChange={(e) => setExcludeHiddenOnExport(e.target.checked)}
-                />
-                导出时排除“已隐藏”图片
-              </label>
-
-              {lastExportPath && (
-                <div className="banner banner-success" style={{ margin: 0 }}>
-                  <span>导出成功：{lastExportPath}</span>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => window.api.openPath(lastExportPath)}
-                    >
-                      立即打开网页
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => window.api.revealFile(lastExportPath)}
-                    >
-                      打开文件夹
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="dialog-foot">
+                <button className="btn" type="button" onClick={() => void handleBrowseDbDir()}>
+                  选择目录
+                </button>
                 <button
+                  className="btn"
                   type="button"
-                  className="btn btn-primary"
-                  disabled={exporting}
-                  onClick={handleExportStaticHtml}
+                  disabled={busyAction === 'discover'}
+                  onClick={() => void handleDiscoverAccounts(scanPath)}
                 >
-                  {exporting ? '正在打包静态网页…' : '开始导出静态 HTML 网站'}
+                  扫描账号
                 </button>
               </div>
             </div>
+
+            {accounts.length > 0 && (
+              <div className="field">
+                <label>自动识别的本机微信账号</label>
+                <div className="account-list">
+                  {accounts.map((acc) => {
+                    const selected = acc.accountRoot === selectedAccountRoot
+                    return (
+                      <div
+                        key={acc.id}
+                        className={`account-item ${selected ? 'selected' : ''}`}
+                        onClick={() => void handleSelectAccount(acc.accountRoot)}
+                      >
+                        <div className="account-meta">
+                          <div className="account-name">{acc.nickname || acc.directoryName}</div>
+                          <div className="account-path">{acc.accountRoot}</div>
+                        </div>
+                        {acc.hasSavedDbKey && <span className="badge">已存密钥</span>}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="field">
+              <label htmlFor="db-key-input">数据库解密密钥（64 位十六进制）</label>
+              <div className="row">
+                <input
+                  id="db-key-input"
+                  className="input"
+                  type="password"
+                  value={dbKey}
+                  onChange={(e) => setDbKey(e.target.value)}
+                  placeholder="点击右侧一键获取，或手动粘贴 64 位十六进制密钥"
+                />
+                <button
+                  className="btn btn-primary"
+                  type="button"
+                  disabled={busyAction === 'key'}
+                  onClick={() => void handleAutoGetDbKey()}
+                >
+                  {busyAction === 'key' ? '提取中…' : '一键获取数据库密钥'}
+                </button>
+                <button className="btn" type="button" onClick={() => void handlePasteKey()}>
+                  粘贴
+                </button>
+              </div>
+            </div>
+
+            <details className="details-box" open={!imageKeyConfigured}>
+              <summary>
+                图片解密密钥（{imageKeyConfigured ? '已就绪 · 导出图片自动解密' : '可选提前配置，也可在下一步顶部一键获取'}）
+              </summary>
+              <div className="row" style={{ marginTop: 10 }}>
+                <input
+                  className="input"
+                  value={imageXorKey}
+                  onChange={(e) => setImageXorKey(e.target.value)}
+                  placeholder="XOR 密钥（例如 0x12）"
+                />
+                <input
+                  className="input"
+                  value={imageAesKey}
+                  onChange={(e) => setImageAesKey(e.target.value)}
+                  placeholder="AES 密钥（16/32 字符）"
+                />
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busyAction === 'image-key'}
+                  onClick={() => void handleAutoGetImageKey()}
+                >
+                  {busyAction === 'image-key' ? '提取中…' : '一键获取图片密钥'}
+                </button>
+                <button className="btn" type="button" onClick={() => void handleSaveImageKeys()}>
+                  保存
+                </button>
+              </div>
+            </details>
+
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                className="btn btn-primary"
+                type="button"
+                disabled={busyAction === 'connect'}
+                onClick={() => void handleConnect()}
+              >
+                {busyAction === 'connect' ? '正在只读连接…' : '只读连接并加载群聊列表'}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <div className="export-workspace">
+            <div
+              className={`image-status-bar ${imageKeyConfigured ? 'ready' : 'pending'}`}
+              role="region"
+              aria-label="图片解密密钥状态条"
+            >
+              <div className="image-status-copy">
+                <strong>
+                  {imageKeyConfigured
+                    ? '图片解密密钥已就绪'
+                    : '图片解密密钥未配置（建议先一键获取，否则导出的图片将无法解密显示）'}
+                </strong>
+                <span className="image-status-meta">
+                  {imageStatus
+                    ? `微信状态：${imageStatus.wechatRunning ? '运行中' : '未运行'} · 图片目录：${imageStatus.resources.imageDirectory.detail}`
+                    : '点击右侧按钮可从当前 PC 微信自动提取图片 XOR/AES 解密密钥'}
+                </span>
+              </div>
+              <button
+                className={`btn ${imageKeyConfigured ? '' : 'btn-primary'}`}
+                type="button"
+                disabled={busyAction === 'image-key'}
+                onClick={() => void handleAutoGetImageKey()}
+              >
+                {busyAction === 'image-key'
+                  ? '提取中…'
+                  : imageKeyConfigured
+                    ? '重新获取图片密钥'
+                    : '一键获取图片密钥'}
+              </button>
+            </div>
+
+            <section className="export-grid">
+              <div className="card group-panel">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <div>
+                    <h2 className="section-title">勾选目标微信群聊</h2>
+                    <p className="section-desc">
+                      共 {groups.length} 个群聊，已勾选 {selectedGroupIds.length} 个
+                    </p>
+                  </div>
+                  <div className="row">
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => setSelectedGroupIds(filteredGroups.map((g) => g.userMd5))}
+                    >
+                      全选
+                    </button>
+                    <button className="btn" type="button" onClick={() => setSelectedGroupIds([])}>
+                      清空
+                    </button>
+                  </div>
+                </div>
+
+                <input
+                  className="input"
+                  type="search"
+                  value={groupQuery}
+                  onChange={(e) => setGroupQuery(e.target.value)}
+                  placeholder="搜索群聊名称…"
+                  aria-label="搜索群聊名称"
+                />
+
+                <div className="group-list">
+                  {filteredGroups.length === 0 ? (
+                    <p className="section-desc">未找到匹配的微信群聊</p>
+                  ) : (
+                    filteredGroups.map((group) => {
+                      const checked = selectedGroupIds.includes(group.userMd5)
+                      return (
+                        <label
+                          key={group.userMd5}
+                          className={`group-item ${checked ? 'checked' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleGroup(group.userMd5)}
+                          />
+                          <div>
+                            <div className="group-name">{group.name}</div>
+                          </div>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="card config-panel" style={{ overflowY: 'auto' }}>
+                <div>
+                  <h2 className="section-title">第 2 步：时间范围、三层海报清洗与导出</h2>
+                  <p className="section-desc">
+                    导出解密时自动识别重复模板图与高纯色平面海报，归入离线 HTML 可折叠核对区，主视图聚焦强关联实拍图。
+                  </p>
+                </div>
+
+                <div className="field">
+                  <label>时间范围</label>
+                  <div className="kind-grid">
+                    {(
+                      [
+                        ['all', '全部时间'],
+                        ['7d', '近 7 天'],
+                        ['30d', '近 30 天'],
+                        ['90d', '近 90 天'],
+                        ['custom', '自定义日期']
+                      ] as [DatePreset, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`btn ${datePreset === id ? 'btn-primary' : ''}`}
+                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        onClick={() => setDatePreset(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {datePreset === 'custom' && (
+                    <div className="row" style={{ marginTop: 6 }}>
+                      <input
+                        type="date"
+                        className="input"
+                        value={customStartDate}
+                        onChange={(e) => setCustomStartDate(e.target.value)}
+                        aria-label="开始日期"
+                      />
+                      <span>至</span>
+                      <input
+                        type="date"
+                        className="input"
+                        value={customEndDate}
+                        onChange={(e) => setCustomEndDate(e.target.value)}
+                        aria-label="结束日期"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="details-box">
+                  <label className="row" style={{ fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={cleaningEnabled}
+                      onChange={(e) => setCleaningEnabled(e.target.checked)}
+                    />
+                    <span>启用三层无关图片与海报清洗（自动生成 SHA-256 / dHash 与纯色占比分析）</span>
+                  </label>
+                  {cleaningEnabled && (
+                    <div className="field" style={{ marginTop: 10, gap: 10 }}>
+                      <div className="field">
+                        <label htmlFor="cleaning-topics-input">专题关键词（逗号分隔）</label>
+                        <input
+                          id="cleaning-topics-input"
+                          className="input"
+                          value={cleaningTopicsInput}
+                          onChange={(e) => setCleaningTopicsInput(e.target.value)}
+                          placeholder={DEFAULT_TOPICS_TEXT}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="cleaning-exclude-input">排除词黑名单（命中文案或海报将自动归入核对区）</label>
+                        <input
+                          id="cleaning-exclude-input"
+                          className="input"
+                          value={cleaningExcludeInput}
+                          onChange={(e) => setCleaningExcludeInput(e.target.value)}
+                          placeholder={DEFAULT_EXCLUDE_TEXT}
+                        />
+                      </div>
+                      <div className="field" style={{ gap: 6 }}>
+                        <label className="row" style={{ fontWeight: 500 }}>
+                          <input
+                            type="checkbox"
+                            checked={sameSenderContextOnly}
+                            onChange={(e) => setSameSenderContextOnly(e.target.checked)}
+                          />
+                          <span>仅同发送人 2 分钟强关联（±120 秒）</span>
+                        </label>
+                        <label className="row" style={{ fontWeight: 500 }}>
+                          <input
+                            type="checkbox"
+                            checked={!sameSenderContextOnly}
+                            onChange={(e) => setSameSenderContextOnly(!e.target.checked)}
+                          />
+                          <span>允许跨发送人时间窗关联</span>
+                        </label>
+                        <label className="row" style={{ fontWeight: 500 }}>
+                          <input
+                            type="checkbox"
+                            checked={cleaningOnlyMatched}
+                            onChange={(e) => setCleaningOnlyMatched(e.target.checked)}
+                          />
+                          <span>仅导出命中专题及关联图片的清洗精简版（过滤无关闲聊）</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="export-name-input">导出归档名称</label>
+                  <input
+                    id="export-name-input"
+                    className="input"
+                    value={outputName}
+                    onChange={(e) => setOutputName(e.target.value)}
+                    placeholder="微信群聊归档"
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="export-dir-input">
+                    保存位置（留空默认保存至“文档/Miya(知否)/导出”）
+                  </label>
+                  <div className="row">
+                    <input
+                      id="export-dir-input"
+                      className="input"
+                      value={outputDirectory}
+                      onChange={(e) => setOutputDirectory(e.target.value)}
+                      placeholder="默认：文档/Miya(知否)/导出"
+                    />
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => void handleChooseExportDir()}
+                    >
+                      选择目录
+                    </button>
+                  </div>
+                </div>
+
+                <details className="details-box">
+                  <summary>高级导出选项（消息类型与打包格式）</summary>
+                  <div className="field" style={{ marginTop: 10 }}>
+                    <label>包含消息类型</label>
+                    <div className="kind-grid">
+                      {DEFAULT_KINDS.map((kind) => (
+                        <label key={kind.id} className="kind-chip">
+                          <input
+                            type="checkbox"
+                            checked={selectedKinds.includes(kind.id)}
+                            onChange={() => toggleKind(kind.id)}
+                          />
+                          <span>{kind.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="field" style={{ marginTop: 8 }}>
+                    <label className="row" style={{ fontWeight: 500 }}>
+                      <input
+                        type="checkbox"
+                        checked={includeMedia}
+                        onChange={(e) => setIncludeMedia(e.target.checked)}
+                      />
+                      <span>导出并解密本地图片 / 语音 / 视频 / 文件</span>
+                    </label>
+                    <label className="row" style={{ fontWeight: 500 }}>
+                      <input
+                        type="checkbox"
+                        checked={zipOutput}
+                        onChange={(e) => setZipOutput(e.target.checked)}
+                      />
+                      <span>同时打包为单个 ZIP 压缩包</span>
+                    </label>
+                  </div>
+                </details>
+
+                {exportProgress && (
+                  <div className="field">
+                    <div className="row" style={{ justifyContent: 'space-between' }}>
+                      <span>{PHASE_LABELS[exportProgress.phase]}</span>
+                      <span className="tabular-nums">{Math.round(exportProgress.percent ?? 0)}%</span>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, exportProgress.percent ?? 0))}%`
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="row" style={{ marginTop: 'auto', justifyContent: 'flex-end' }}>
+                  {activeJobId ? (
+                    <button
+                      className="btn btn-danger"
+                      type="button"
+                      onClick={() => void handleCancelExport()}
+                    >
+                      取消导出
+                    </button>
+                  ) : (
+                    <>
+                      {lastExportPath && (
+                        <>
+                          <button
+                            className="btn"
+                            type="button"
+                            onClick={() => void handleOpenExportHtml()}
+                          >
+                            立即打开网页
+                          </button>
+                          <button
+                            className="btn"
+                            type="button"
+                            onClick={() => void handleRevealExport()}
+                          >
+                            打开导出目录
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="btn btn-primary"
+                        type="button"
+                        disabled={selectedGroupIds.length === 0}
+                        onClick={() => void handleStartExport()}
+                      >
+                        导出离线 HTML
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </section>
           </div>
-        </div>
-      )}
+        )}
+      </main>
 
       {showAbout && (
         <div className="modal-backdrop" onClick={() => setShowAbout(false)}>
-          <div className="dialog-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="dialog-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`关于 ${APP_BRAND_NAME}`}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-head">
               <strong>关于 {APP_BRAND_NAME}</strong>
               <button type="button" className="btn btn-sm" onClick={() => setShowAbout(false)}>
@@ -1485,26 +1055,41 @@ export function App(): React.JSX.Element {
             </div>
             <div className="dialog-body">
               <div className="update-plan-section">
-                <div className="update-plan-label">版本与更新</div>
+                <div className="update-plan-label">软件版本与自动更新</div>
                 <div className="update-plan-card">
                   <div className="update-plan-text">
                     <div className="update-plan-title">
-                      当前版本：{APP_BRAND_NAME} v{appVersion}
+                      {updateInfo?.hasUpdate
+                        ? `发现新版本 v${updateInfo.latestVersion}`
+                        : `当前版本：${APP_BRAND_NAME} v${appInfo.version}`}
                     </div>
                     <div className="update-plan-sub">
                       {updateProgress
                         ? updateProgress.message
                         : updateInfo?.hasUpdate
-                          ? `发现新版本 v${updateInfo.latestVersion}，点击右侧按钮将自动下载、校验 SHA256 并覆盖安装。`
-                          : '当前已是最新版本（Windows x64 离线桌面版）。'}
+                          ? updateInfo.releaseNotes ||
+                            '点击右侧「立即更新」将自动下载、校验 SHA256 并覆盖安装重启。'
+                          : '当前已是最新版本'}
                     </div>
+                    {updateProgress && updateProgress.stage !== 'error' && (
+                      <div className="update-progress-wrap">
+                        <div className="progress-track">
+                          <div
+                            className="progress-fill update-progress-fill"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, updateProgress.percent))}%`
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                   {updateInfo?.hasUpdate && (
                     <button
                       type="button"
                       className="btn-update-cta"
                       disabled={updatingApp}
-                      onClick={handleInstallUpdate}
+                      onClick={() => void handleInstallUpdate()}
                     >
                       {updatingApp
                         ? updateProgress?.stage === 'downloading'
@@ -1512,23 +1097,23 @@ export function App(): React.JSX.Element {
                           : updateProgress?.stage === 'verifying'
                             ? '校验中…'
                             : '安装中…'
-                        : `立即更新 v${updateInfo.latestVersion}`}
+                        : '立即更新'}
                     </button>
                   )}
                 </div>
               </div>
-              <p className="muted">
-                纯离线运行、零外部 AI API、零账号登录、不上传任何聊天记录或图片。所有检索、本地 OCR、图片清洗、分类与静态网页导出均在您的本地电脑完成。
-              </p>
-              <p className="muted">
-                上游开源致谢：本项目基于 <strong>Wxw-Gu/TraceMemo</strong> 二次开发并深度裁剪，保留其开源许可证与第三方版权声明。
+              <p className="section-desc">
+                {APP_BRAND_NAME} 是一款独立单应用 Windows 桌面工具，直接只读连接本机 PC 微信数据库与图片缓存，内置三层无关海报清洗并一步导出零 CDN 离线 HTML 网页（基于 Wxw-Gu/TraceMemo 二次开发）。
               </p>
             </div>
           </div>
         </div>
       )}
+
+      <footer className="footer-bar">
+        <span>{APP_BRAND_NAME} · 单应用直连 PC 微信 · 三层海报清洗 · 离线 HTML 导出</span>
+        <span className="tabular-nums">v{appInfo.version} · 严格只读</span>
+      </footer>
     </div>
   )
 }
-
-export default App
