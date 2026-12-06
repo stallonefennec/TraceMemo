@@ -2,6 +2,8 @@ name: Build & Release Lucky（知否） Windows
 
 on:
   push:
+    branches:
+      - zhifou-lite
     tags:
       - 'v*'
   workflow_dispatch:
