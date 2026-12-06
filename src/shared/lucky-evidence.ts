@@ -90,6 +90,7 @@ export interface LuckyMediaItem {
   solidBgRatio?: number
   isLikelyPoster?: boolean
   posterReason?: string
+  suspectedPosterReasons?: string[]
   ocrText: string
   ocrStatus: OcrStatus
   ocrEngine?: string
@@ -152,6 +153,8 @@ export interface LuckyWorkspaceState {
   relevanceMarks: Record<string, RelevanceMark>
   customMessageCategories: Record<string, string[]>
   customCategories: string[]
+  blockedSenders: string[]
+  unfilteredPosterMediaIds: string[]
   updatedAt: string
 }
 
@@ -256,6 +259,7 @@ export interface LuckyHtmlExportOptions {
   excludeHidden?: boolean
   excludeTrashed?: boolean
   foldPosterImages?: boolean
+  allowCrossSenderContext?: boolean
 }
 
 export interface LuckyHtmlExportResult {
@@ -265,6 +269,7 @@ export interface LuckyHtmlExportResult {
   messageCount?: number
   exportedMediaCount?: number
   candidateCount?: number
+  suspectedPosterCount?: number
   error?: string
 }
 
@@ -276,6 +281,8 @@ export function createEmptyWorkspaceState(datasetId: string): LuckyWorkspaceStat
     relevanceMarks: {},
     customMessageCategories: {},
     customCategories: [],
+    blockedSenders: [],
+    unfilteredPosterMediaIds: [],
     updatedAt: new Date().toISOString()
   }
 }

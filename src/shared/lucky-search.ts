@@ -128,6 +128,16 @@ export function getEffectiveCategories(
   return message.autoCategories
 }
 
+export function isEffectiveSuspectedPoster(
+  message: LuckyMessage,
+  state: LuckyWorkspaceState
+): boolean {
+  if (!message.media) return false
+  if (state.unfilteredPosterMediaIds?.includes(message.media.mediaId)) return false
+  if (state.blockedSenders?.includes(message.sender)) return true
+  return Boolean(message.media.isLikelyPoster)
+}
+
 export function getMediaStatus(
   mediaId: string | undefined,
   state: LuckyWorkspaceState
