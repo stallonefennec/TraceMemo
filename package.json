@@ -1,6 +1,6 @@
 {
   "name": "lucky-zhifou",
-  "version": "2.8.1",
+  "version": "2.8.2",
   "packageManager": "pnpm@7.33.7",
   "description": "Lucky(知否)— 极简、纯离线、零 API 费用的 Windows 微信聊天与媒体证据整理工具。",
   "keywords": [

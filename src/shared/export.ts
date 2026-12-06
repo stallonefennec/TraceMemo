@@ -18,6 +18,9 @@ export type ExportContactType = 'group' | 'user'
 export interface ExportCleaningOptions {
   enabled: boolean
   topics: string[]
+  excludeKeywords?: string[]
+  sameSenderOnly?: boolean
+  hideSuspectedPosters?: boolean
   contextWindowSec?: number
   onlyMatched?: boolean
 }

@@ -419,12 +419,18 @@ describe('Lucky(知否)品牌更名与无关 AI 功能裁剪校验', () => {
     expect(builderYml).toContain('node_modules/@napi-rs/system-ocr/**')
 
     const mainTs = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.ts'), 'utf8')
-    expect(mainTs).toContain('APP_BRAND_NAME')
+    expect(mainTs).toContain('Lucky(知否)')
+    expect(mainTs).toContain('db:init')
+    expect(mainTs).toContain('key:autoGetImageKey')
+    expect(mainTs).toContain('lucky:checkUpdate')
     expect(mainTs).not.toContain('ai-provider')
     expect(mainTs).not.toContain('agent-hub')
 
     const appTsx = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'src', 'App.tsx'), 'utf8')
-    expect(appTsx).toContain('APP_BRAND_NAME')
+    expect(appTsx).toContain('Lucky(知否)')
+    expect(appTsx).toContain('autoGetDbKey')
+    expect(appTsx).toContain('autoGetImageKey')
+    expect(appTsx).toContain('checkUpdate')
     expect(appTsx).not.toContain('AgentHub')
     expect(appTsx).not.toContain('AIProvider')
 
