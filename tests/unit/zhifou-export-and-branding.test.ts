@@ -325,6 +325,60 @@ describe('Lucky(知否)核心功能端到端测试（导入 / 检索 / 清洗 / 
     }
   })
 
+  it('工作区状态支持持久化屏蔽发送人与恢复海报，且静态 HTML 保留三层清洗交互与正确元数据', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'lucky-poster-export-test-'))
+    try {
+      const { htmlExportDir } = await createSyntheticTraceMemoArchive(tempDir)
+      const dataset = await importTraceMemoExport(htmlExportDir)
+
+      const posterMsg = dataset.messages.find((m) => m.media?.fileName === '苹果团购图.png')!
+      posterMsg.media!.isLikelyPoster = true
+      posterMsg.media!.posterReason = '疑似纯色平面宣传海报（纯色占比 76%）'
+
+      const dupPosterMsg = dataset.messages.find((m) => m.media?.fileName === '维保表转发副本.png')!
+      dupPosterMsg.media!.isLikelyPoster = true
+      dupPosterMsg.media!.posterReason = '疑似同模板宣传海报'
+
+      const statePath = join(tempDir, 'state.json')
+      const store = new LuckyWorkspaceStore(statePath)
+      await store.toggleBlockedSender(dataset.datasetId, '邻居团购')
+      await store.restorePosterMedia(dataset.datasetId, [dupPosterMsg.media!.mediaId])
+
+      const reloadedStore = new LuckyWorkspaceStore(statePath)
+      const state = await reloadedStore.getState(dataset.datasetId)
+      expect(state.blockedSenders).toEqual(['邻居团购'])
+      expect(state.unfilteredPosterMediaIds).toEqual([dupPosterMsg.media!.mediaId])
+
+      const exportRes = await exportLuckyStaticHtml(dataset, state, {
+        outputRoot: join(tempDir, 'exported'),
+        folderName: 'lucky-poster-site',
+        title: '三层清洗导出验证'
+      })
+
+      expect(exportRes.success).toBe(true)
+      expect(exportRes.suspectedPosterCount).toBe(1)
+
+      const html = await readFile(exportRes.indexPath!, 'utf8')
+      expect(html).toContain('已过滤疑似海报核对区')
+      expect(html).toContain('隐藏此图')
+      expect(html).toContain('屏蔽该发送人的图片')
+      expect(html).toContain('移回正常证据')
+
+      const scriptMatches = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+      expect(scriptMatches.length).toBeGreaterThan(0)
+      for (const m of scriptMatches) {
+        expect(() => new Function(m[1])).not.toThrow()
+      }
+
+      const indexJs = await readFile(join(exportRes.outputDir!, 'data', 'evidence-index.js'), 'utf8')
+      expect(indexJs).toContain('"isLikelyPoster":true')
+      expect(indexJs).toContain('疑似纯色平面宣传海报（纯色占比 76%）')
+      expect(indexJs).toContain('"initialBlockedSenders":["邻居团购"]')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
   it('在 Windows Runner 上真实探测并验证本地 System OCR 引擎', async () => {
     const cap = await systemOcrService.getCapability(true)
     if (process.platform !== 'win32') {

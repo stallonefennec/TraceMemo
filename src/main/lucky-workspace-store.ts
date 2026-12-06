@@ -117,10 +117,11 @@ export class LuckyWorkspaceStore {
     const state = await this.getState(datasetId)
     const trimmed = sender.trim()
     if (!trimmed) return state
-    if (state.blockedSenders.includes(trimmed)) {
-      state.blockedSenders = state.blockedSenders.filter((s) => s !== trimmed)
+    const current = state.blockedSenders || []
+    if (current.includes(trimmed)) {
+      state.blockedSenders = current.filter((s) => s !== trimmed)
     } else {
-      state.blockedSenders = [...state.blockedSenders, trimmed]
+      state.blockedSenders = [...current, trimmed]
     }
     state.updatedAt = new Date().toISOString()
     await this.persist()

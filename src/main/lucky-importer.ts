@@ -437,7 +437,6 @@ export async function importTraceMemoExport(
         solidBgRatio,
         isLikelyPoster,
         posterReason,
-        suspectedPosterReasons: posterReason ? [posterReason] : [],
         ocrText,
         ocrStatus,
         ocrEngine: cachedOcr?.engine,

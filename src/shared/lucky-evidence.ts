@@ -90,7 +90,6 @@ export interface LuckyMediaItem {
   solidBgRatio?: number
   isLikelyPoster?: boolean
   posterReason?: string
-  suspectedPosterReasons?: string[]
   ocrText: string
   ocrStatus: OcrStatus
   ocrEngine?: string
@@ -150,11 +149,11 @@ export interface LuckyWorkspaceState {
   datasetId: string
   mediaStatus: Record<string, MediaReviewStatus>
   mediaTrashedAt: Record<string, string>
+  blockedSenders: string[]
+  unfilteredPosterMediaIds: string[]
   relevanceMarks: Record<string, RelevanceMark>
   customMessageCategories: Record<string, string[]>
   customCategories: string[]
-  blockedSenders: string[]
-  unfilteredPosterMediaIds: string[]
   updatedAt: string
 }
 
@@ -278,11 +277,11 @@ export function createEmptyWorkspaceState(datasetId: string): LuckyWorkspaceStat
     datasetId,
     mediaStatus: {},
     mediaTrashedAt: {},
+    blockedSenders: [],
+    unfilteredPosterMediaIds: [],
     relevanceMarks: {},
     customMessageCategories: {},
     customCategories: [],
-    blockedSenders: [],
-    unfilteredPosterMediaIds: [],
     updatedAt: new Date().toISOString()
   }
 }

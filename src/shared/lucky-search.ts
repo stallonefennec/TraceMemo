@@ -128,22 +128,20 @@ export function getEffectiveCategories(
   return message.autoCategories
 }
 
-export function isEffectiveSuspectedPoster(
-  message: LuckyMessage,
-  state: LuckyWorkspaceState
-): boolean {
-  if (!message.media) return false
-  if (state.unfilteredPosterMediaIds?.includes(message.media.mediaId)) return false
-  if (state.blockedSenders?.includes(message.sender)) return true
-  return Boolean(message.media.isLikelyPoster)
-}
-
 export function getMediaStatus(
   mediaId: string | undefined,
   state: LuckyWorkspaceState
 ): MediaReviewStatus {
   if (!mediaId) return 'visible'
   return state.mediaStatus[mediaId] || 'visible'
+}
+
+export function isEffectiveLikelyPoster(
+  message: LuckyMessage,
+  state: LuckyWorkspaceState
+): boolean {
+  if (!message.media?.isLikelyPoster) return false
+  return !(state.unfilteredPosterMediaIds || []).includes(message.media.mediaId)
 }
 
 function matchTermsInText(text: string, terms: string[]): string[] {
@@ -241,6 +239,13 @@ export function searchLuckyDataset(
     const mediaStatus = message.media ? getMediaStatus(message.media.mediaId, state) : undefined
     if (mediaStatus === 'hidden' && !filter.includeHidden) continue
     if (mediaStatus === 'trashed' && !filter.includeTrashed) continue
+    if (
+      !filter.includeHidden &&
+      message.media?.kind === 'image' &&
+      (state.blockedSenders || []).includes(message.sender)
+    ) {
+      continue
+    }
 
     if (hitsExcludeTerms(message, excludeTerms)) {
       if (message.media) filteredPosterIds.add(message.media.mediaId)
@@ -250,7 +255,7 @@ export function searchLuckyDataset(
     if (!matchesMediaKind(message, filter.mediaKind)) continue
 
     if (!hasTerms) {
-      if (hidePosterImages && message.media?.isLikelyPoster) {
+      if (hidePosterImages && message.media && isEffectiveLikelyPoster(message, state)) {
         filteredPosterIds.add(message.media.mediaId)
         continue
       }
@@ -322,11 +327,18 @@ export function searchLuckyDataset(
           : undefined
         if (mediaStatus === 'hidden' && !filter.includeHidden) continue
         if (mediaStatus === 'trashed' && !filter.includeTrashed) continue
+        if (
+          !filter.includeHidden &&
+          candidate.media?.kind === 'image' &&
+          (state.blockedSenders || []).includes(candidate.sender)
+        ) {
+          continue
+        }
         if (hitsExcludeTerms(candidate, excludeTerms)) {
           if (candidate.media) filteredPosterIds.add(candidate.media.mediaId)
           continue
         }
-        if (hidePosterImages && candidate.media?.isLikelyPoster) {
+        if (hidePosterImages && candidate.media && isEffectiveLikelyPoster(candidate, state)) {
           filteredPosterIds.add(candidate.media.mediaId)
           continue
         }

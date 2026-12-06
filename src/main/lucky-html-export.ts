@@ -13,7 +13,7 @@ import {
 import {
   getEffectiveCategories,
   getMediaStatus,
-  isEffectiveSuspectedPoster
+  isEffectiveLikelyPoster
 } from '../shared/lucky-search'
 
 function safeFolderName(name: string): string {
@@ -548,7 +548,7 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
   const getMeta = (idx) => evidence.messageMeta[String(idx)] || {}
   const getDateKey = (msg) => String(msg.datetime || '').slice(0, 10)
   const isPosterFiltered = (meta) =>
-    Boolean(meta.suspectedPoster) && !reviewState.restoredPosters.includes(meta.mediaId)
+    Boolean(meta.isLikelyPoster) && !reviewState.restoredPosters.includes(meta.mediaId)
 
   const renderConversationSelect = () => {
     const opts = ['<option value="all">全部群聊 (' + conversations.length + ')</option>']
@@ -584,7 +584,7 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     els.posterGrid.innerHTML = posters.map(({ msg, meta }) =>
       '<div class="media-card">' +
         '<img src="' + esc(msg.exportMediaUrl || '') + '" alt="' + esc(meta.fileName || '') + '" style="max-height:110px;" data-preview="' + esc(msg.exportMediaUrl || '') + '">' +
-        '<div style="font-size:11.5px;">' + esc(msg.name || '') + ' · ' + esc((meta.suspectedPosterReasons || []).join(' / ')) + '</div>' +
+        '<div style="font-size:11.5px;">' + esc(msg.name || '') + (meta.posterReason ? ' · ' + esc(meta.posterReason) : '') + '</div>' +
         '<button type="button" class="btn-xs" data-unfilter-poster="' + esc(meta.mediaId) + '">移回正常证据</button>' +
       '</div>'
     ).join('')
@@ -753,7 +753,7 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
       return
     }
 
-    els.managerTitle.textContent = managerMode === 'trash' ? '回收站图片（可还原）' : '已隐藏图片（可还原）'
+    els.managerTitle.textContent = managerMode === 'trashed' ? '回收站图片（可还原）' : '已隐藏图片（可还原）'
     const entries = []
     for (let i = 0; i < allMessages.length; i += 1) {
       const meta = getMeta(i)
@@ -881,7 +881,7 @@ mark.hl { background: #ffe484; color: #111; border-radius: 3px; padding: 0 2px; 
     renderMessages()
   })
   document.getElementById('btn-open-hidden').addEventListener('click', () => { managerMode = 'hidden'; renderManager() })
-  document.getElementById('btn-open-trash').addEventListener('click', () => { managerMode = 'trash'; renderManager() })
+  document.getElementById('btn-open-trash').addEventListener('click', () => { managerMode = 'trashed'; renderManager() })
   document.getElementById('btn-open-blocked').addEventListener('click', () => { managerMode = 'blocked'; renderManager() })
   document.getElementById('btn-close-manager').addEventListener('click', () => { managerMode = ''; renderManager() })
   document.getElementById('btn-restore-all').addEventListener('click', () => {
@@ -966,6 +966,7 @@ export async function exportLuckyStaticHtml(
     let suspectedPosterCount = 0
     const categoryIndices: Record<string, number[]> = {}
     const allowCrossSender = Boolean(options.allowCrossSenderContext)
+    const foldPosters = options.foldPosterImages !== false
 
     for (let i = 0; i < dataset.messages.length; i += 1) {
       const msg = dataset.messages[i]
@@ -977,7 +978,7 @@ export async function exportLuckyStaticHtml(
         categoryIndices[cat].push(i)
       }
 
-      const posterFlag = isEffectiveSuspectedPoster(msg, state)
+      const posterFlag = foldPosters && isEffectiveLikelyPoster(msg, state)
       if (posterFlag) suspectedPosterCount += 1
 
       let exportMediaUrl = ''
@@ -1030,8 +1031,8 @@ export async function exportLuckyStaticHtml(
         fileName: msg.media?.fileName || '',
         ocrText: msg.media?.ocrText || '',
         isDuplicate: Boolean(msg.media?.duplicateOfMediaId),
-        suspectedPoster: posterFlag,
-        suspectedPosterReasons: msg.media?.suspectedPosterReasons || [],
+        isLikelyPoster: posterFlag,
+        posterReason: msg.media?.posterReason || '',
         relevance: state.relevanceMarks[msg.id] || 'unreviewed'
       }
     }
