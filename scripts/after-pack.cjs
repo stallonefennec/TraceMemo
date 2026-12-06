@@ -41,7 +41,7 @@ function runPackagedExecutableSmokeTest(appOutDir) {
   }
   const reportPath = path.join(os.tmpdir(), `miya-zhifou-smoke-${Date.now()}.json`)
   try {
-    execFileSync(exePath, ['--miya-smoke-test', `--smoke-report=${reportPath}`], {
+    execFileSync(exePath, ['--miya-smoke-test', '--disable-gpu', `--smoke-report=${reportPath}`], {
       stdio: 'inherit',
       timeout: 60_000,
       env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' }
@@ -69,7 +69,7 @@ function runPackagedExecutableSmokeTest(appOutDir) {
   }
 }
 
-module.exports = async function afterPack(context) {
+async function afterPack(context) {
   const platform = context.electronPlatformName
   if (platform !== 'win32') return
 
@@ -80,8 +80,8 @@ module.exports = async function afterPack(context) {
   }
   validatePackagedNativeDlls(resourcesDir)
   validateUnpackedModules(resourcesDir)
-  if (process.platform === 'win32') {
-    runPackagedExecutableSmokeTest(context.appOutDir)
-  }
-  console.log('[after-pack] Miya(知否) Windows x64 runtime & executable smoke test passed.')
+  console.log('[after-pack] Miya(知否) Windows x64 runtime & native DLLs verified.')
 }
+
+afterPack.runPackagedExecutableSmokeTest = runPackagedExecutableSmokeTest
+module.exports = afterPack

@@ -52,6 +52,10 @@ try {
   pnpm exec electron-builder --config electron-builder.win.yml --win --x64 --publish never
   if ($LASTEXITCODE -ne 0) { throw "electron-builder failed with exit code $LASTEXITCODE" }
 
+  Write-Host '[5.5/6] 运行打包成品 Miya-Zhifou.exe 启动冒烟测试...'
+  node -e "require('./scripts/after-pack.cjs').runPackagedExecutableSmokeTest('dist/win-unpacked')"
+  if ($LASTEXITCODE -ne 0) { throw "Packaged executable smoke test failed with exit code $LASTEXITCODE" }
+
   Write-Host '[6/6] 校验成品安装包并生成 SHA256SUMS.txt...'
   $setupName = "Miya-$version-win-x64-setup.exe"
   $portableName = "Miya-$version-win-x64-portable.exe"
