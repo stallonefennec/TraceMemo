@@ -10,7 +10,7 @@ import type { LuckyUpdateInfo, LuckyUpdateProgress } from '../shared/lucky-evide
 
 const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases/latest'
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases?per_page=10'
-const UPDATER_USER_AGENT = 'Miya-Zhifou-Updater/2.8'
+const UPDATER_USER_AGENT = 'TraceMemo-Zhifou-Updater/2.8'
 
 export interface GitHubReleaseAsset {
   name: string
@@ -54,11 +54,11 @@ export function selectUpdateAsset(
   const exeAsset =
     assets.find((a) => {
       const lower = a.name.toLowerCase()
-      return lower.startsWith('miya-') && lower.endsWith(targetSuffix)
+      return lower.startsWith('tracememo-zhifou-') && lower.endsWith(targetSuffix)
     }) ||
     assets.find((a) => {
       const lower = a.name.toLowerCase()
-      if (!lower.startsWith('miya')) return false
+      if (!lower.startsWith('tracememo-zhifou')) return false
       return isPortable
         ? lower.includes('portable') && lower.endsWith('.exe')
         : lower.includes('setup') && lower.endsWith('.exe')
@@ -230,7 +230,7 @@ export async function downloadAndInstallLuckyUpdate(
     return { success: false, error: '自动覆盖安装仅支持 Windows 桌面端' }
   }
 
-  const workDir = join(tmpdir(), 'miya-zhifou-update')
+  const workDir = join(tmpdir(), 'tracememo-zhifou-update')
   await mkdir(workDir, { recursive: true })
   const targetFile = join(workDir, updateInfo.assetName)
 
@@ -306,7 +306,7 @@ export async function downloadAndInstallLuckyUpdate(
       message: '校验通过，正在自动覆盖安装并重启…'
     })
 
-    const helperCmd = join(workDir, 'apply-miya-update.cmd')
+    const helperCmd = join(workDir, 'apply-zhifou-update.cmd')
     const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
     const currentPid = process.pid
 

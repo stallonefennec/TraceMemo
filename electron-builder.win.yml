@@ -1,5 +1,5 @@
-appId: com.miya.zhifou
-productName: Miya(知否)
+appId: com.zhifou.tracememo
+productName: TraceMemo(知否)
 afterPack: scripts/after-pack.cjs
 directories:
   buildResources: build
@@ -33,7 +33,7 @@ extraResources:
       - '!wcdb/**/tm-wcdb-config-helper*'
 win:
   icon: icon.ico
-  executableName: Miya-Zhifou
+  executableName: TraceMemo
   target:
     - target: nsis
       arch:
@@ -46,14 +46,14 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
-  artifactName: Miya-${version}-win-x64-setup.${ext}
-  shortcutName: Miya(知否)
-  uninstallDisplayName: Miya(知否)
+  artifactName: TraceMemo-Zhifou-${version}-win-x64-setup.${ext}
+  shortcutName: TraceMemo(知否)
+  uninstallDisplayName: TraceMemo(知否)
   createDesktopShortcut: always
   menuCategory: false
   unicode: true
 portable:
-  artifactName: Miya-${version}-win-x64-portable.${ext}
+  artifactName: TraceMemo-Zhifou-${version}-win-x64-portable.${ext}
 npmRebuild: false
 electronLanguages:
   - zh-CN

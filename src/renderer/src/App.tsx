@@ -79,7 +79,7 @@ export default function App(): React.JSX.Element {
   const [appInfo, setAppInfo] = useState<AppInfo>({
     name: APP_BRAND_NAME,
     tagline: '单应用直连 PC 微信 · 三层海报清洗 · 离线 HTML 导出工具',
-    version: '2.8.2',
+    version: '2.8.3',
     platform: 'win32',
     arch: 'x64',
     readOnly: true,
@@ -441,7 +441,7 @@ export default function App(): React.JSX.Element {
     const topics = parseKeywordsInput(cleaningTopicsInput)
     const excludeKeywords = parseKeywordsInput(cleaningExcludeInput)
     setErrorMessage('')
-    const jobId = `miya-${Date.now()}`
+    const jobId = `zhifou-${Date.now()}`
     setActiveJobId(jobId)
     setLastExportPath('')
     setExportProgress({
@@ -918,7 +918,7 @@ export default function App(): React.JSX.Element {
 
                 <div className="field">
                   <label htmlFor="export-dir-input">
-                    保存位置（留空默认保存至“文档/Miya(知否)/导出”）
+                    保存位置（留空默认保存至“文档/TraceMemo(知否)/导出”）
                   </label>
                   <div className="row">
                     <input
@@ -926,7 +926,7 @@ export default function App(): React.JSX.Element {
                       className="input"
                       value={outputDirectory}
                       onChange={(e) => setOutputDirectory(e.target.value)}
-                      placeholder="默认：文档/Miya(知否)/导出"
+                      placeholder="默认：文档/TraceMemo(知否)/导出"
                     />
                     <button
                       className="btn"

@@ -1,6 +1,6 @@
 # Third-Party Notices & Upstream Attribution
 
-**Miya(知否)** is a standalone, offline-first Windows desktop derivative forked from the open-source project **TraceMemo**:
+**TraceMemo(知否)** is a standalone, offline-first Windows desktop derivative forked from the open-source project **TraceMemo**:
 
 - Upstream Project: https://github.com/Wxw-Gu/TraceMemo
 - Upstream Author: Wxw-Gu / Qingmao

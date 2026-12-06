@@ -22,7 +22,7 @@ import {
 import type { ExportCleaningOptions, ExportRequest, ExportResult } from '../shared/export'
 import type { Message } from '../shared/types'
 
-export const ZHIFOU_BRAND_NAME = 'Miya(知否)'
+export const ZHIFOU_BRAND_NAME = 'TraceMemo(知否)'
 export const DEFAULT_CLEANING_TOPICS = ['电梯', '维保', '漏水', '天台', '停运', '故障', '维修']
 export const DEFAULT_EXCLUDE_KEYWORDS = [
   '文明养犬',
@@ -556,7 +556,7 @@ function buildInlineMatchingReplacement(
   let zhifouActiveTopic = ''
   let zhifouIncludeLinkedMedia = true
   let zhifouSameSenderOnly = ${sameSenderJson}
-  const zhifouStorageKey = 'miya_zhifou_filter_v1::' + (archive.name || 'default')
+  const zhifouStorageKey = 'zhifou_filter_v1::' + (archive.name || 'default')
   const zhifouLoadFilterState = () => {
     try {
       const raw = window.localStorage ? window.localStorage.getItem(zhifouStorageKey) : null

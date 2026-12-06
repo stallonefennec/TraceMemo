@@ -1,11 +1,11 @@
-# Miya(知否)
+# TraceMemo(知否)
 
-**Miya(知否)** 是一款面向 Windows 11 x64 的独立单应用微信群聊证据整理与离线静态网站导出工具，基于开源项目 [Wxw-Gu/TraceMemo](https://github.com/Wxw-Gu/TraceMemo) Fork 并深度定制而成。
+**TraceMemo(知否)** 是一款面向 Windows 11 x64 的独立直连本机 PC 微信群聊证据整理与离线静态网站导出工具，基于开源项目 [Wxw-Gu/TraceMemo](https://github.com/Wxw-Gu/TraceMemo) Fork 并深度精简而成。
 
 ## 核心特点
 
-- **单应用直连本机 PC 微信（严格只读）**：内置 `wx_key.dll` 与 `WCDB.dll`，自动识别本机微信账号目录，一键提取数据库密钥与图片解密密钥，无需先安装其他软件即可直接加载群聊并解密图片导出。
-- **独立双应用隔离**：采用独立标识 `com.miya.zhifou`、独立数据目录及安装包名 `Miya-*-win-x64-*.exe`，与本地其他工具彻底隔离不冲突。
+- **单应用直连本机 PC 微信（严格只读）**：沿用 v2.7.1 已验证的 `TraceMemo.exe` 原生宿主与 `wx_key.dll` / `WCDB.dll` / `wcdb_api.dll`，自动识别本机微信账号目录，一键提取数据库密钥与图片解密密钥，直接加载群聊并解密图片导出。
+- **与 Lucky(知否) 彻底隔离**：独立标识 `com.zhifou.tracememo`、独立用户数据目录及安装包名 `TraceMemo-Zhifou-*-win-x64-*.exe`。
 - **三层无关海报与闲聊清洗**：
   1. 专题关键词（默认 `电梯, 维保, 漏水, 天台, 停运, 故障, 维修`）与可编辑排除词黑名单；
   2. 默认开启「仅同发送人 ±2 分钟强关联」（支持切换跨发送人时间窗关联）；
@@ -15,8 +15,8 @@
 
 ## 快速使用
 
-1. 从 [GitHub Releases](https://github.com/stallonefennec/TraceMemo/releases) 下载最新 Windows x64 安装包（`Miya-*-win-x64-setup.exe`）或免安装便携版（`Miya-*-win-x64-portable.exe`）。
-2. 在 Windows 11 上启动 **Miya(知否)**（需先登录 PC 微信）。
+1. 从 [GitHub Releases](https://github.com/stallonefennec/TraceMemo/releases) 下载最新 Windows x64 安装包（`TraceMemo-Zhifou-*-win-x64-setup.exe`）或免安装便携版（`TraceMemo-Zhifou-*-win-x64-portable.exe`）。
+2. 在 Windows 11 上启动 **TraceMemo(知否)**（需先登录 PC 微信）。
 3. **第 1 步**：确认或扫描微信数据目录，点击 **「一键获取数据库密钥」** 并点击 **「只读连接并加载群聊列表」**。
 4. **第 2 步**：勾选目标微信群聊、选择时间范围与清洗配置（可按需点击顶部 **「一键获取图片密钥」**），点击 **「导出离线 HTML」** 即可双击 `index.html` 离线浏览与核对。
 

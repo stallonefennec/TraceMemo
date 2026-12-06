@@ -23,7 +23,7 @@ function materializeLuckyIcons() {
   fs.writeFileSync(path.join(projectRoot, 'build', 'icon.ico'), Buffer.concat([header, png]))
   fs.writeFileSync(path.join(projectRoot, 'build', 'icon.png'), png)
   fs.writeFileSync(path.join(projectRoot, 'resources', 'icon.png'), png)
-  console.log('[prepare-win-runtime] Materialized Miya(知否) 256x256 icon.ico and icon.png.')
+  console.log('[prepare-win-runtime] Materialized TraceMemo(知否) 256x256 icon.ico and icon.png.')
 }
 
 function verifyWindowsRuntime() {

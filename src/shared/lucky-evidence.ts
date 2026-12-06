@@ -1,8 +1,8 @@
 import type { Message } from './types'
 
-export const APP_BRAND_NAME = 'Miya(知否)'
-export const APP_SHORT_NAME = 'Miya-Zhifou'
-export const APP_TAGLINE = '独立单应用直连 PC 微信 · 三层海报清洗 · 离线 HTML 导出工具'
+export const APP_BRAND_NAME = 'TraceMemo(知否)'
+export const APP_SHORT_NAME = 'TraceMemo-Zhifou'
+export const APP_TAGLINE = '独立直连本机 PC 微信 · 三层海报清洗 · 离线 HTML 导出工具'
 
 export const DEFAULT_EVIDENCE_CATEGORIES = [
   '电梯维保通知',

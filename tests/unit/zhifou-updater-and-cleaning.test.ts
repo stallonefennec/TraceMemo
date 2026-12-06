@@ -33,45 +33,47 @@ import {
 } from '../../src/main/lucky-updater'
 import type { Message } from '../../src/shared/types'
 
-describe('Miya(知否) 自动更新匹配（Miya-*）与 SHA256 校验测试', () => {
-  it('正确匹配 Miya-*-win-x64-setup/portable.exe，忽略 Lucky-* 资产并在最新版时隐藏按钮', () => {
-    expect(parseSemver('v2.8.3')).toEqual([2, 8, 3])
-    expect(compareSemver('2.8.3', '2.8.2')).toBe(1)
-    expect(compareSemver('2.8.2', '2.8.2')).toBe(0)
-    expect(compareSemver('2.8.1', '2.8.2')).toBe(-1)
+describe('TraceMemo(知否) 自动更新匹配（TraceMemo-Zhifou-*）与 SHA256 校验测试', () => {
+  it('正确匹配 TraceMemo-Zhifou-*-win-x64-setup/portable.exe，忽略 Lucky/Miya 资产并在最新版时隐藏按钮', () => {
+    expect(parseSemver('v2.8.4')).toEqual([2, 8, 4])
+    expect(compareSemver('2.8.4', '2.8.3')).toBe(1)
+    expect(compareSemver('2.8.3', '2.8.3')).toBe(0)
+    expect(compareSemver('2.8.2', '2.8.3')).toBe(-1)
 
     const releases: GitHubReleaseRecord[] = [
       {
         tag_name: 'v2.9.0',
-        name: 'Lucky(知否) v2.9.0',
+        name: 'Miya(知否) v2.9.0',
         assets: [
+          {
+            name: 'Miya-2.9.0-win-x64-setup.exe',
+            size: 120000000,
+            browser_download_url: 'https://example.com/Miya-2.9.0-win-x64-setup.exe'
+          },
           {
             name: 'Lucky-2.9.0-win-x64-setup.exe',
             size: 120000000,
             browser_download_url: 'https://example.com/Lucky-2.9.0-win-x64-setup.exe'
-          },
-          {
-            name: 'Lucky-2.9.0-win-x64-portable.exe',
-            size: 119000000,
-            browser_download_url: 'https://example.com/Lucky-2.9.0-win-x64-portable.exe'
           }
         ]
       },
       {
-        tag_name: 'v2.8.3',
-        name: 'Miya(知否) v2.8.3',
-        body: '## Miya(知否) v2.8.3\n- 优化直连 PC 微信导出速度\n- 增强三层海报识别准确率',
-        html_url: 'https://github.com/stallonefennec/TraceMemo/releases/tag/v2.8.3',
+        tag_name: 'v2.8.4',
+        name: 'TraceMemo(知否) v2.8.4',
+        body: '## TraceMemo(知否) v2.8.4\n- 优化直连 PC 微信导出速度\n- 增强三层海报识别准确率',
+        html_url: 'https://github.com/stallonefennec/TraceMemo/releases/tag/v2.8.4',
         assets: [
           {
-            name: 'Miya-2.8.3-win-x64-setup.exe',
+            name: 'TraceMemo-Zhifou-2.8.4-win-x64-setup.exe',
             size: 125000000,
-            browser_download_url: 'https://example.com/Miya-2.8.3-win-x64-setup.exe'
+            browser_download_url:
+              'https://example.com/TraceMemo-Zhifou-2.8.4-win-x64-setup.exe'
           },
           {
-            name: 'Miya-2.8.3-win-x64-portable.exe',
+            name: 'TraceMemo-Zhifou-2.8.4-win-x64-portable.exe',
             size: 124000000,
-            browser_download_url: 'https://example.com/Miya-2.8.3-win-x64-portable.exe'
+            browser_download_url:
+              'https://example.com/TraceMemo-Zhifou-2.8.4-win-x64-portable.exe'
           },
           {
             name: 'SHA256SUMS.txt',
@@ -82,31 +84,31 @@ describe('Miya(知否) 自动更新匹配（Miya-*）与 SHA256 校验测试', (
       }
     ]
 
-    // 安装版应匹配 Miya-2.8.3-win-x64-setup.exe 并完全忽略 Lucky-2.9.0
-    const setupUpdate = evaluateReleasesForUpdate(releases, '2.8.2', false)
+    // 安装版应匹配 TraceMemo-Zhifou-2.8.4-win-x64-setup.exe 并完全忽略 Lucky/Miya-2.9.0
+    const setupUpdate = evaluateReleasesForUpdate(releases, '2.8.3', false)
     expect(setupUpdate.hasUpdate).toBe(true)
-    expect(setupUpdate.latestVersion).toBe('2.8.3')
-    expect(setupUpdate.assetName).toBe('Miya-2.8.3-win-x64-setup.exe')
+    expect(setupUpdate.latestVersion).toBe('2.8.4')
+    expect(setupUpdate.assetName).toBe('TraceMemo-Zhifou-2.8.4-win-x64-setup.exe')
     expect(setupUpdate.sha256Url).toBe('https://example.com/SHA256SUMS.txt')
     expect(setupUpdate.releaseNotes).toContain('优化直连 PC 微信导出速度')
 
-    // 便携版应匹配 Miya-2.8.3-win-x64-portable.exe
-    const portableUpdate = evaluateReleasesForUpdate(releases, '2.8.2', true)
+    // 便携版应匹配 TraceMemo-Zhifou-2.8.4-win-x64-portable.exe
+    const portableUpdate = evaluateReleasesForUpdate(releases, '2.8.3', true)
     expect(portableUpdate.hasUpdate).toBe(true)
-    expect(portableUpdate.assetName).toBe('Miya-2.8.3-win-x64-portable.exe')
+    expect(portableUpdate.assetName).toBe('TraceMemo-Zhifou-2.8.4-win-x64-portable.exe')
 
     // 已在最新版本号时 hasUpdate 必须为 false（不渲染立即更新按钮）
-    const upToDate = evaluateReleasesForUpdate(releases, '2.8.3', false)
+    const upToDate = evaluateReleasesForUpdate(releases, '2.8.4', false)
     expect(upToDate.hasUpdate).toBe(false)
 
     // SHA256SUMS.txt 解析
     const sums =
-      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Miya-2.8.3-win-x64-setup.exe\n' +
-      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Miya-2.8.3-win-x64-portable.exe\n'
-    expect(parseExpectedSha256(sums, 'Miya-2.8.3-win-x64-setup.exe')).toBe(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  TraceMemo-Zhifou-2.8.4-win-x64-setup.exe\n' +
+      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  TraceMemo-Zhifou-2.8.4-win-x64-portable.exe\n'
+    expect(parseExpectedSha256(sums, 'TraceMemo-Zhifou-2.8.4-win-x64-setup.exe')).toBe(
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     )
-    expect(parseExpectedSha256(sums, 'Miya-2.8.3-win-x64-portable.exe')).toBe(
+    expect(parseExpectedSha256(sums, 'TraceMemo-Zhifou-2.8.4-win-x64-portable.exe')).toBe(
       'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     )
   })
