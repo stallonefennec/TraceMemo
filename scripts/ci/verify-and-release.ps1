@@ -1,10 +1,6 @@
-﻿<#
+<#
 .SYNOPSIS
-  Miya(知否) 统一 Windows x64 构建、校验与发布脚本。
-  同时支持：
-    1) GitHub Actions windows-latest Runner
-    2) 本机 Windows 11 GitHub Self-Hosted Runner（0 额度消耗）
-    3) 纯本地离线构建（-LocalOnly，完全脱离 GitHub Actions）
+  Lucky(知否) 统一 Windows x64 构建、校验与发布脚本。
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +21,7 @@ Push-Location $repoRoot
 try {
   $pkg = Get-Content 'package.json' -Raw | ConvertFrom-Json
   $version = [string]$pkg.version
-  Write-Host "=== Miya(知否) Windows x64 构建流水线 (v$version) ===" -ForegroundColor Cyan
+  Write-Host "=== Lucky(知否) Windows x64 构建流水线 (v$version) ===" -ForegroundColor Cyan
 
   if (-not $SkipInstall) {
     Write-Host '[1/6] 安装依赖 (pnpm install --no-frozen-lockfile)...'
@@ -37,28 +33,24 @@ try {
   pnpm run typecheck
   if ($LASTEXITCODE -ne 0) { throw "typecheck failed with exit code $LASTEXITCODE" }
 
-  Write-Host '[3/6] 运行单元测试（直连导出、三层海报清洗、更新器与品牌校验）...'
+  Write-Host '[3/6] 运行单元测试、OCR、三层清洗与更新模块测试...'
   pnpm run test:unit
   if ($LASTEXITCODE -ne 0) { throw "test:unit failed with exit code $LASTEXITCODE" }
 
-  Write-Host '[4/6] 准备并校验 Windows 原生微信 DLL (wx_key.dll / WCDB.dll) 与图标...'
+  Write-Host '[4/6] 准备并校验 Windows 本地 OCR 运行时与图标...'
   pnpm run prepare:win-runtime
   if ($LASTEXITCODE -ne 0) { throw "prepare:win-runtime failed with exit code $LASTEXITCODE" }
 
-  Write-Host '[5/6] 构建 Electron 应用并封装 Windows 安装包（含 DLL 校验与成品启动冒烟测试）...'
+  Write-Host '[5/6] 构建 Electron 应用并封装 Windows 安装包（含打包成品启动冒烟测试）...'
   pnpm exec electron-vite build
   if ($LASTEXITCODE -ne 0) { throw "electron-vite build failed with exit code $LASTEXITCODE" }
 
   pnpm exec electron-builder --config electron-builder.win.yml --win --x64 --publish never
   if ($LASTEXITCODE -ne 0) { throw "electron-builder failed with exit code $LASTEXITCODE" }
 
-  Write-Host '[5.5/6] 运行打包成品 Miya-Zhifou.exe 启动冒烟测试...'
-  node -e "require('./scripts/after-pack.cjs').runPackagedExecutableSmokeTest('dist/win-unpacked')"
-  if ($LASTEXITCODE -ne 0) { throw "Packaged executable smoke test failed with exit code $LASTEXITCODE" }
-
   Write-Host '[6/6] 校验成品安装包并生成 SHA256SUMS.txt...'
-  $setupName = "Miya-$version-win-x64-setup.exe"
-  $portableName = "Miya-$version-win-x64-portable.exe"
+  $setupName = "Lucky-$version-win-x64-setup.exe"
+  $portableName = "Lucky-$version-win-x64-portable.exe"
   $expected = @($setupName, $portableName)
   $sumLines = @()
   foreach ($name in $expected) {
@@ -79,6 +71,9 @@ try {
   $sumsPath = Join-Path 'dist' 'SHA256SUMS.txt'
   $sumLines | Out-File -FilePath $sumsPath -Encoding utf8
 
+  Copy-Item -LiteralPath (Join-Path 'dist' $setupName) -Destination (Join-Path 'dist' 'Lucky-Zhifou-Setup.exe') -Force
+  Copy-Item -LiteralPath (Join-Path 'dist' $portableName) -Destination (Join-Path 'dist' 'Lucky-Zhifou-Portable.exe') -Force
+
   $shouldPublish = $PublishRelease -or (-not $LocalOnly -and $env:GITHUB_ACTIONS -eq 'true')
   if ($shouldPublish) {
     $sha = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { (git rev-parse HEAD).Trim() }
@@ -94,12 +89,11 @@ try {
 
     $sums = Get-Content $sumsPath -Raw
     $notesLines = @(
-      "## Miya(知否) Windows x64 独立离线安装包 (v$version)",
+      "## Lucky(知否) Windows x64 离线安装包 (v$version)",
       '',
-      '- 恢复单应用直连本机 PC 微信（只读 WCDB4 + wx_key），无需先安装其他软件即可一步导出群聊离线 HTML。',
-      '- 全面更名为 Miya(知否)（appId: `com.miya.zhifou`，产物 `Miya-*-win-x64-*.exe`），采用独立用户数据与安装目录隔离。',
-      '- 内置三层海报清洗：专题关键词 + 排除词黑名单 + 同发送人 ±2 分钟强关联 + SHA-256 / 64 位 dHash 模板去重 + 高纯色平面海报识别（自动归入可折叠核对区）。',
-      '- 「关于」页支持无感检测最新版与 SHA256 校验后一键覆盖更新重启。',
+      '- 直连本机 PC 微信数据库（严格只读，免装 TraceMemo），支持日期筛选、一键获取图片密钥与离线 HTML 导出。',
+      '- 新增无关图片三层清洗：具体事件词 + 排除词黑名单、同发送人 ±2 分钟强关联、dHash 同模板与高纯色平面海报自动折叠进核对区。',
+      '- 新增「关于」页无感版本检测与 SHA256 校验一键覆盖更新。',
       ('- 构建环境：{0} (Windows x64)' -f $runnerName),
       ('- Commit: {0} | Run ID: {1}' -f $sha, $runId),
       '',
@@ -116,12 +110,16 @@ try {
 
     Write-Host "正在发布 GitHub Release: $tag ..." -ForegroundColor Cyan
     gh release create $tag $setupExe $portableExe $sumsPath `
-      --title "Miya(知否) v$version" `
+      --title "Lucky(知否) v$version" `
       --notes-file $notesFile
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
   } else {
     Write-Host "本地离线构建完成！成品位于：$((Resolve-Path 'dist').Path)" -ForegroundColor Green
   }
+}
+catch {
+  Write-Host "::error::$($_.Exception.Message)"
+  throw
 }
 finally {
   Pop-Location

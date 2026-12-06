@@ -1,5 +1,5 @@
-appId: com.miya.zhifou
-productName: Miya(知否)
+appId: com.lucky.zhifou
+productName: Lucky(知否)
 afterPack: scripts/after-pack.cjs
 directories:
   buildResources: build
@@ -27,13 +27,12 @@ extraResources:
     to: resources
     filter:
       - icon.png
-      - key/win32/x64/**
       - runtime/win32/**
-      - wcdb/win32/x64/**
-      - '!wcdb/**/tm-wcdb-config-helper*'
+      - key/win32/**
+      - wcdb/win32/**
 win:
   icon: icon.ico
-  executableName: Miya-Zhifou
+  executableName: Lucky-Zhifou
   target:
     - target: nsis
       arch:
@@ -42,18 +41,17 @@ win:
       arch:
         - x64
 nsis:
-  perMachine: false
   oneClick: false
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
-  artifactName: Miya-${version}-win-x64-setup.${ext}
-  shortcutName: Miya(知否)
-  uninstallDisplayName: Miya(知否)
+  artifactName: Lucky-${version}-win-x64-setup.${ext}
+  shortcutName: Lucky(知否)
+  uninstallDisplayName: Lucky(知否)
   createDesktopShortcut: always
   menuCategory: false
   unicode: true
 portable:
-  artifactName: Miya-${version}-win-x64-portable.${ext}
+  artifactName: Lucky-${version}-win-x64-portable.${ext}
 npmRebuild: false
 electronLanguages:
   - zh-CN
