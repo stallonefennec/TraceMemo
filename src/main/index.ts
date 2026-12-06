@@ -1,9 +1,11 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron'
 import { existsSync } from 'fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { DatabaseKeyStore, isValidDatabaseKey } from './database-key-store'
-import { cancelExport, revealExport, runZhifouHtmlExport } from './zhifou-export'
+import { cancelExport, computeTopicMatches, renderZhifouExportPage, revealExport, runZhifouHtmlExport } from './zhifou-export'
 import { checkForLuckyUpdate, downloadAndInstallLuckyUpdate } from './lucky-updater'
 import type { LuckyUpdateInfo } from '../shared/lucky-evidence'
 import { KeyService as KeyServiceWin } from './key-service-win'
@@ -377,8 +379,41 @@ app.whenReady().then(() => {
   })
 
   if (process.argv.includes('--lucky-smoke-test')) {
-    console.log('[Lucky Smoke Test]', JSON.stringify({ brand: APP_DISPLAY_NAME, version: app.getVersion(), directWechat: true }))
-    app.exit(0)
+    void (async () => {
+      const smokeRoot = await mkdtemp(join(tmpdir(), 'lucky-zhifou-smoke-'))
+      try {
+        const reportArg = process.argv.find((arg) => arg.startsWith('--smoke-report='))
+        const reportPath = reportArg ? reportArg.slice('--smoke-report='.length) : ''
+        const sampleMessages = [
+          { localId: 1, createTime: 1733300000, type: 'text', name: '物业管家', content: '【电梯维保通知】今日对12栋电梯进行例行维保。' },
+          { localId: 2, createTime: 1733300060, type: 'text', name: '业主甲', content: '昨天电梯还有异响故障，请一并检查。' },
+          { localId: 3, createTime: 1733390000, type: 'text', name: '邻居乙', content: '团购新鲜苹果，有需要的接龙。' }
+        ] as unknown as import('../shared/types').Message[]
+        const match = computeTopicMatches(sampleMessages, '电梯')
+        const html = renderZhifouExportPage('冒烟测试群聊', { enabled: true, topics: ['电梯'] })
+        const indexPath = join(smokeRoot, 'index.html')
+        await writeFile(indexPath, html, 'utf8')
+        const summary = {
+          brand: APP_DISPLAY_NAME,
+          version: app.getVersion(),
+          directWechat: true,
+          importedMessages: sampleMessages.length,
+          elevatorDirectHits: match.textCount,
+          exportSuccess: html.includes(APP_DISPLAY_NAME),
+          indexExists: existsSync(indexPath)
+        }
+        if (reportPath) {
+          await writeFile(reportPath, JSON.stringify(summary, null, 2), 'utf8')
+        }
+        console.log('[Lucky Smoke Test]', JSON.stringify(summary))
+        app.exit(summary.exportSuccess && summary.indexExists && summary.elevatorDirectHits >= 2 ? 0 : 1)
+      } catch (err) {
+        console.error('[Lucky Smoke Test] failed:', err)
+        app.exit(1)
+      } finally {
+        await rm(smokeRoot, { recursive: true, force: true }).catch(() => undefined)
+      }
+    })()
     return
   }
 
