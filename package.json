@@ -1,13 +1,14 @@
 {
   "name": "tracememo-zhifou",
   "version": "2.8.3",
-  "productName": "TraceMemo(知否)",
+  "productName": "Miya(知否)",
   "packageManager": "pnpm@7.33.7",
-  "description": "TraceMemo(知否) — 独立直连本机 PC 微信、三层海报清洗与离线 HTML 导出工具。",
+  "description": "Miya(知否) — 独立单应用直连本机 PC 微信、三层海报清洗与离线 HTML 导出工具。",
   "keywords": [
-    "tracememo",
+    "miya",
     "zhifou",
-    "wechat-group-export",
+    "wechat-evidence",
+    "offline-ocr",
     "html-export",
     "offline",
     "windows"

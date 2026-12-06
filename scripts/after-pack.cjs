@@ -39,9 +39,9 @@ function runPackagedExecutableSmokeTest(appOutDir) {
   if (!fs.existsSync(exePath)) {
     throw new Error(`[after-pack] Missing packaged executable: ${exePath}`)
   }
-  const reportPath = path.join(os.tmpdir(), `zhifou-smoke-${Date.now()}.json`)
+  const reportPath = path.join(os.tmpdir(), `miya-zhifou-smoke-${Date.now()}.json`)
   try {
-    execFileSync(exePath, ['--zhifou-smoke-test', '--disable-gpu', `--smoke-report=${reportPath}`], {
+    execFileSync(exePath, ['--miya-smoke-test', '--disable-gpu', `--smoke-report=${reportPath}`], {
       stdio: 'inherit',
       timeout: 60_000,
       env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' }
@@ -51,16 +51,16 @@ function runPackagedExecutableSmokeTest(appOutDir) {
     }
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
     if (
-      report.brand !== 'TraceMemo(知否)' ||
+      report.brand !== 'Miya(知否)' ||
       !report.dllsReady ||
-      !report.wcdbInitVerified ||
+      !report.wcdbInitOk ||
       !report.cleaningVerified ||
       !report.updaterVerified ||
       !report.indexExists
     ) {
       throw new Error(`[after-pack] Packaged smoke test assertions failed: ${JSON.stringify(report)}`)
     }
-    console.log('[after-pack] Packaged TraceMemo.exe smoke test PASSED:', JSON.stringify(report))
+    console.log('[after-pack] Packaged TraceMemo.exe (Miya(知否)) smoke test PASSED:', JSON.stringify(report))
   } finally {
     try {
       if (fs.existsSync(reportPath)) fs.unlinkSync(reportPath)
@@ -81,7 +81,7 @@ async function afterPack(context) {
   }
   validatePackagedNativeDlls(resourcesDir)
   validateUnpackedModules(resourcesDir)
-  console.log('[after-pack] TraceMemo(知否) Windows x64 runtime & native DLLs verified.')
+  console.log('[after-pack] Miya(知否) Windows x64 runtime & native DLLs verified.')
 }
 
 afterPack.runPackagedExecutableSmokeTest = runPackagedExecutableSmokeTest

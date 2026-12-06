@@ -19,10 +19,10 @@ import { checkForLuckyUpdate, downloadAndInstallLuckyUpdate, evaluateReleasesFor
 import { findResource } from './resource-paths'
 import { discoverAccounts } from './services/account-discovery'
 import * as chat from './services/chat-service'
+import { bootstrapWcdbNative } from './wcdb4-client'
 import { inspectImageDecryptionStatus } from './services/image-decryption-status-service'
 import { ImageKeyConfigService } from './services/image-key-config-service'
 import { loadSettings, saveSettings, validateDbRoot } from './services/settings-store'
-import { bootstrapWcdbNative, bootstrapWcdbNativeAsync } from './wcdb4-client'
 import { WechatDb } from './wechat-db'
 import { discoverWindowsDbRoots } from './windows-db-root-discovery'
 import { APP_BRAND_NAME, APP_TAGLINE, type LuckyUpdateInfo } from '../shared/lucky-evidence'
@@ -180,15 +180,15 @@ function registerIpcHandlers(): void {
 
       const validation = chat.testConnection(result.key, selectedRoot)
       if (!validation.success) {
-        const errorMsg =
+        const detailedError =
           validation.code === 'ACCOUNT_MISMATCH'
             ? '获取到的密钥与所选微信账号目录不匹配，请确认微信设置中的文件管理路径是否一致'
-            : validation.error || `数据库连接校验失败（${validation.code || 'UNKNOWN'}）`
+            : `${validation.error || '微信数据库校验失败'}（错误码：${validation.code || 'UNKNOWN'}）`
         return {
           ...result,
           success: false,
           key: undefined,
-          error: errorMsg
+          error: detailedError
         }
       }
 
@@ -402,7 +402,7 @@ function registerIpcHandlers(): void {
 }
 
 async function runPackagedSmokeTest(): Promise<number> {
-  const smokeRoot = await mkdtemp(join(tmpdir(), 'zhifou-smoke-'))
+  const smokeRoot = await mkdtemp(join(tmpdir(), 'miya-zhifou-smoke-'))
   try {
     const reportArg = process.argv.find((arg) => arg.startsWith('--smoke-report='))
     const reportPath = reportArg ? reportArg.slice('--smoke-report='.length) : ''
@@ -411,18 +411,6 @@ async function runPackagedSmokeTest(): Promise<number> {
     const wcdbPath = findResource('wcdb/win32/x64/WCDB.dll')
     const wcdbApiPath = findResource('wcdb/win32/x64/wcdb_api.dll')
     const dllsReady = Boolean(wxKeyPath && wcdbPath && wcdbApiPath)
-
-    let wcdbInitVerified = process.platform !== 'win32'
-    let wcdbInitError = ''
-    if (process.platform === 'win32') {
-      try {
-        bootstrapWcdbNative()
-        wcdbInitVerified = true
-      } catch (err) {
-        wcdbInitVerified = false
-        wcdbInitError = err instanceof Error ? err.message : String(err)
-      }
-    }
 
     const syntheticMessages: Message[] = [
       {
@@ -495,13 +483,12 @@ async function runPackagedSmokeTest(): Promise<number> {
       [
         {
           tag_name: 'v2.9.0',
-          name: 'TraceMemo(知否) v2.9.0',
+          name: 'Miya(知否) v2.9.0',
           assets: [
             {
-              name: 'TraceMemo-Zhifou-2.9.0-win-x64-setup.exe',
+              name: 'Miya-2.9.0-win-x64-setup.exe',
               size: 120000000,
-              browser_download_url:
-                'https://example.com/TraceMemo-Zhifou-2.9.0-win-x64-setup.exe'
+              browser_download_url: 'https://example.com/Miya-2.9.0-win-x64-setup.exe'
             },
             {
               name: 'SHA256SUMS.txt',
@@ -511,7 +498,7 @@ async function runPackagedSmokeTest(): Promise<number> {
           ]
         }
       ],
-      '2.8.3',
+      '2.8.2',
       false
     )
 
@@ -520,11 +507,23 @@ async function runPackagedSmokeTest(): Promise<number> {
       cleaningStats.suspectedPosterCount === 1 &&
       syntheticMessages[1].exportMediaIsLikelyPoster === false &&
       syntheticMessages[2].exportMediaIsLikelyPoster === true &&
-      html.includes('TraceMemo(知否)') &&
+      html.includes('Miya(知否)') &&
       html.includes('已过滤疑似海报核对区')
     const updaterVerified =
-      updateCheck.hasUpdate && updateCheck.assetName === 'TraceMemo-Zhifou-2.9.0-win-x64-setup.exe'
+      updateCheck.hasUpdate && updateCheck.assetName === 'Miya-2.9.0-win-x64-setup.exe'
     const indexExists = existsSync(indexPath)
+
+    let wcdbInitOk = process.platform !== 'win32'
+    let wcdbInitError = ''
+    if (process.platform === 'win32') {
+      try {
+        bootstrapWcdbNative()
+        wcdbInitOk = true
+      } catch (err) {
+        wcdbInitOk = false
+        wcdbInitError = err instanceof Error ? err.message : String(err)
+      }
+    }
 
     const summary = {
       brand: APP_DISPLAY_NAME,
@@ -532,8 +531,8 @@ async function runPackagedSmokeTest(): Promise<number> {
       platform: process.platform,
       arch: process.arch,
       dllsReady,
-      wcdbInitVerified,
-      wcdbInitError: wcdbInitError || undefined,
+      wcdbInitOk,
+      wcdbInitError,
       wxKeyPath,
       wcdbPath,
       wcdbApiPath,
@@ -545,8 +544,8 @@ async function runPackagedSmokeTest(): Promise<number> {
     if (reportPath) {
       await writeFile(reportPath, JSON.stringify(summary, null, 2), 'utf8')
     }
-    console.log('[Zhifou Smoke Test]', JSON.stringify(summary))
-    if (!dllsReady || !wcdbInitVerified || !cleaningVerified || !updaterVerified || !indexExists) {
+    console.log('[Miya Smoke Test]', JSON.stringify(summary))
+    if (!dllsReady || !wcdbInitOk || !cleaningVerified || !updaterVerified || !indexExists) {
       return 1
     }
     return 0
@@ -556,21 +555,13 @@ async function runPackagedSmokeTest(): Promise<number> {
 }
 
 app.whenReady().then(async () => {
-  electronApp.setAppUserModelId('com.zhifou.tracememo')
+  electronApp.setAppUserModelId('com.miya.zhifou')
 
-  if (
-    process.argv.includes('--zhifou-smoke-test') ||
-    process.argv.includes('--miya-smoke-test') ||
-    process.argv.includes('--lucky-smoke-test')
-  ) {
+  if (process.argv.includes('--miya-smoke-test') || process.argv.includes('--lucky-smoke-test')) {
     const exitCode = await runPackagedSmokeTest()
     app.exit(exitCode)
     return
   }
-
-  void bootstrapWcdbNativeAsync().catch((error) => {
-    console.warn('[WCDB4] async bootstrap failed:', error)
-  })
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

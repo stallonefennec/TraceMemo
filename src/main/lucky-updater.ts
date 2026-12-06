@@ -4,13 +4,25 @@ import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import type { LuckyUpdateInfo, LuckyUpdateProgress } from '../shared/lucky-evidence'
+
+async function updaterFetch(url: string, init?: RequestInit): Promise<Response> {
+  if (process.versions?.electron) {
+    try {
+      const electron = await import('electron')
+      if (electron.net && typeof electron.net.fetch === 'function') {
+        return await electron.net.fetch(url, init as Parameters<typeof electron.net.fetch>[1])
+      }
+    } catch {
+      // Fallback to global fetch outside Electron runtime (e.g. unit tests)
+    }
+  }
+  return await fetch(url, init)
+}
 
 const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases/latest'
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/stallonefennec/TraceMemo/releases?per_page=10'
-const UPDATER_USER_AGENT = 'TraceMemo-Zhifou-Updater/2.8'
+const UPDATER_USER_AGENT = 'Miya-Zhifou-Updater/2.8'
 
 export interface GitHubReleaseAsset {
   name: string
@@ -54,11 +66,11 @@ export function selectUpdateAsset(
   const exeAsset =
     assets.find((a) => {
       const lower = a.name.toLowerCase()
-      return lower.startsWith('tracememo-zhifou-') && lower.endsWith(targetSuffix)
+      return lower.startsWith('miya-') && lower.endsWith(targetSuffix)
     }) ||
     assets.find((a) => {
       const lower = a.name.toLowerCase()
-      if (!lower.startsWith('tracememo-zhifou')) return false
+      if (!lower.startsWith('miya')) return false
       return isPortable
         ? lower.includes('portable') && lower.endsWith('.exe')
         : lower.includes('setup') && lower.endsWith('.exe')
@@ -171,7 +183,7 @@ export async function checkForLuckyUpdate(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8000)
   try {
-    const latestRes = await fetch(GITHUB_LATEST_RELEASE_API, {
+    const latestRes = await updaterFetch(GITHUB_LATEST_RELEASE_API, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': UPDATER_USER_AGENT
@@ -188,7 +200,7 @@ export async function checkForLuckyUpdate(
       }
     }
 
-    const response = await fetch(GITHUB_RELEASES_API, {
+    const response = await updaterFetch(GITHUB_RELEASES_API, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': UPDATER_USER_AGENT
@@ -230,7 +242,7 @@ export async function downloadAndInstallLuckyUpdate(
     return { success: false, error: '自动覆盖安装仅支持 Windows 桌面端' }
   }
 
-  const workDir = join(tmpdir(), 'tracememo-zhifou-update')
+  const workDir = join(tmpdir(), 'miya-zhifou-update')
   await mkdir(workDir, { recursive: true })
   const targetFile = join(workDir, updateInfo.assetName)
 
@@ -243,7 +255,7 @@ export async function downloadAndInstallLuckyUpdate(
       message: '正在连接下载服务器…'
     })
 
-    const res = await fetch(updateInfo.downloadUrl, {
+    const res = await updaterFetch(updateInfo.downloadUrl, {
       headers: { 'User-Agent': UPDATER_USER_AGENT }
     })
     if (!res.ok || !res.body) {
@@ -254,25 +266,43 @@ export async function downloadAndInstallLuckyUpdate(
     let transferredBytes = 0
     let lastEmit = 0
 
-    const nodeStream = Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream)
-    nodeStream.on('data', (chunk: Buffer) => {
-      transferredBytes += chunk.length
-      const now = Date.now()
-      if (now - lastEmit > 150 || (totalBytes > 0 && transferredBytes >= totalBytes)) {
-        lastEmit = now
-        const percent = totalBytes > 0 ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100)) : 0
-        onProgress({
-          stage: 'downloading',
-          percent,
-          transferredBytes,
-          totalBytes,
-          message: `正在下载更新包（${percent}%）…`
-        })
-      }
-    })
-
     const writer = createWriteStream(targetFile)
-    await pipeline(nodeStream, writer)
+    const reader = res.body.getReader()
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value && value.byteLength > 0) {
+          const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+          if (!writer.write(buf)) {
+            await new Promise<void>((resolve) => writer.once('drain', resolve))
+          }
+          transferredBytes += buf.byteLength
+          const now = Date.now()
+          if (now - lastEmit > 150 || (totalBytes > 0 && transferredBytes >= totalBytes)) {
+            lastEmit = now
+            const percent =
+              totalBytes > 0 ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100)) : 0
+            onProgress({
+              stage: 'downloading',
+              percent,
+              transferredBytes,
+              totalBytes,
+              message: `正在下载更新包（${percent}%）…`
+            })
+          }
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        writer.once('error', reject)
+        writer.end(() => resolve())
+      })
+    } catch (streamErr) {
+      writer.destroy()
+      throw streamErr
+    } finally {
+      reader.releaseLock()
+    }
 
     if (updateInfo.sha256Url) {
       onProgress({
@@ -282,7 +312,7 @@ export async function downloadAndInstallLuckyUpdate(
         totalBytes,
         message: '正在校验安装包 SHA256…'
       })
-      const sumRes = await fetch(updateInfo.sha256Url, {
+      const sumRes = await updaterFetch(updateInfo.sha256Url, {
         headers: { 'User-Agent': UPDATER_USER_AGENT }
       })
       if (sumRes.ok) {
@@ -306,7 +336,7 @@ export async function downloadAndInstallLuckyUpdate(
       message: '校验通过，正在自动覆盖安装并重启…'
     })
 
-    const helperCmd = join(workDir, 'apply-zhifou-update.cmd')
+    const helperCmd = join(workDir, 'apply-miya-update.cmd')
     const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
     const currentPid = process.pid
 
@@ -349,7 +379,10 @@ export async function downloadAndInstallLuckyUpdate(
     setTimeout(() => quitApp(), 300)
     return { success: true }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const rawMsg = error instanceof Error ? error.message : String(error)
+    const message = /fetch failed|ERR_|ECONN|ETIMEDOUT|ENOTFOUND/i.test(rawMsg)
+      ? `网络下载失败（${rawMsg}），请检查网络或代理设置，或点击下方在浏览器打开下载页`
+      : rawMsg
     onProgress({
       stage: 'error',
       percent: 0,
